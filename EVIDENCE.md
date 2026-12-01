@@ -488,10 +488,14 @@ test evaluations are logging only.
 >    (`24x24_empty`, `16x16_empty`, `room_v1`, `obstacles_25p`); `8x8`, `corridors` and
 >    `obstacles_15p` not yet. §8's table remains the only complete 500-pair sweep, and its
 >    GPT column is measured on a 10.8×-oversized decoder.
-> 3. **Run the paper protocol**, both arms pretrained and frozen (§11.3). Never done; the
->    checkpoint must be pretrained at the matching decoder shape.
+> 3. ~~**Run the paper protocol**, both arms pretrained and frozen (§11.3).~~
+>    **Done — §11.8.3 (levels 20–30) and §11.9 (levels 1–14).** The effect reverses sign
+>    between the two horizons, for both decoders alike. Everything in §8 and §11.7 is
+>    therefore **GPS-E2E, not GPS**.
 > 4. **Then the thesis** — state-dependent plan length. §11.3 shows a pretrained decoder
->    already emits 11 distinct lengths, so the mechanism is available rather than absent.
+>    already emits 11 distinct lengths, and §11.9 shows some of that spread **survives RL
+>    training** (3.465 vs the universal 3.000). The mechanism is available *and* reachable;
+>    the frozen-pretrained configuration is where to build it.
 
 **The baseline comparison is closed** (§8): near-parity on six maps at matched budgets, one
 failure, and the length penalty confirmed load-bearing rather than harmful.
@@ -1378,9 +1382,14 @@ The paper ran this comparison (Table 10, single seed) and found **ASR parity** �
 pre-training gives lower SGF (more temporal abstraction), end-to-end gives higher PER.
 Its conclusion: "decoder pre-training is not a fundamental requirement."
 
-Our §11.4 finding that freezing *costs* 0.24–0.30 ASR therefore **disagrees with the paper on
-success** while **agreeing on the SGF/PER trade**. Given 11.8.3, treat our ASR gap as a
-hyperparameter artifact until the grid search is run. The SGF/PER half is reproduced.
+Our finding that freezing *costs* 0.24–0.30 ASR at these levels therefore **disagrees with
+the paper on success** while **agreeing on the SGF/PER trade**. Given 11.8.3, treat our ASR
+gap as a hyperparameter artifact until the grid search is run. The SGF/PER half is reproduced.
+
+> **Horizon-dependent — see §11.9.** At levels 1–14 the same experiment gives the *opposite*
+> sign: freezing **buys** +0.307 (GPT) and +0.239 (MLP). The −0.24/−0.30 above is specific to
+> levels 20–30, which is the range the paper uses for this map, so it remains the right
+> number to set against Appendix G.
 
 #### 11.8.5 The pretraining corpus limits are deliberate and documented
 
@@ -1422,6 +1431,71 @@ GPS as **self-correcting** across decision points (Appendix E: 62.4–99.6% imme
 correction). Adaptive replanning is the paper's named next step, and §11.3's finding that a
 pretrained decoder emits 11 distinct plan lengths while end-to-end training pins it to 3.000
 is direct evidence for it.
+
+### 11.9 The freeze effect flips sign with horizon (2026-12-01)
+
+§11.8.4 recorded that freezing a pretrained decoder *costs* 0.24–0.30 ASR, from the
+levels-20–30 cell. The levels-1–14 control is now in, and it goes the other way.
+
+`16x16_room_v1`, **100 pairs, 1M steps, levels 1–14** — the same cell as RESULTS.md Table 2b,
+so directly comparable to everything else in this repo. Jobs 24545029 (GPT) / 24545031 (MLP).
+
+| decoder | frozen pretrained | end-to-end | Δ freeze |
+|---|---|---|---|
+| GPT 1,192 | **0.827** | 0.520 *(n=2: .498/.541)* | **+0.307** |
+| MLP 2,466 | **0.746** | 0.507 | **+0.239** |
+
+Against the levels-20–30 cell (§11.8.3, 1.5M steps):
+
+| levels | GPT frozen − e2e | MLP frozen − e2e |
+|---|---|---|
+| **1–14** | **+0.307** | **+0.239** |
+| 20–30 | −0.237 | −0.300 |
+
+**Same direction for both decoders at both horizons, opposite sign between horizons.** This
+is not an architecture effect — it is a property of the pretrained decoder meeting a given
+path length, and it reproduces across two very different decoders, which is the strongest
+evidence available that it is real.
+
+**Mechanism, and it is testable.** `generate_valid_sequences.py` builds the corpus with
+`transitions_left=1`: every one of the 400 sequences is a straight line or a single L-turn
+(§11.8.5 — the paper's Appendix M.1 confirms this is deliberate). At levels 1–14 an optimal
+path is short enough that a straight-or-one-turn plan covers a large fraction of it, so a
+frozen decoder is a *prior worth having* and beats learning one from the RL signal at 100
+pairs. At levels 20–30 the path needs several direction changes, the frozen repertoire stops
+covering it, and the inability to adapt becomes the binding constraint. **Prediction: a
+corpus at `transitions_left=2` or 3 (2,320 / 9,040 sequences) should shrink or remove the
+20–30 penalty and leave the 1–14 gain alone.** Nothing else in this repo makes that
+prediction, so it is the cheapest discriminating test available.
+
+**What it does to the paper comparison.** §11.8.4's conflict with Appendix G's parity claim
+was attributed to hyperparameters. That attribution survives but narrows: the paper's level
+range for this map *is* 20–30, so its parity finding should be set against our −0.24/−0.30,
+not against the +0.24/+0.31 here. The 1–14 numbers are a different experiment, not a
+reproduction attempt.
+
+**Caveats, in order of how much they matter.**
+
+1. **Both frozen cells are n=1.** GPT 0.827 vs MLP 0.746 is +0.081, *below* the 0.094 noise
+   floor at 100 pairs (§11.5). **The arm comparison in the frozen column is not a result
+   yet.** The freeze effect itself (+0.24 to +0.31) is 3× the floor and does not depend on it.
+2. **One map.** `room_v1` only, at both horizons. It is the map where the GPT trails worst at
+   500 pairs (−0.061, §11.7), so it is not a flattering choice, but it is still one map.
+3. **The two horizons also differ in budget** (1M vs 1.5M steps). The longer budget is on the
+   side that scored *worse*, so this cannot explain the flip, but it is not a clean A/B.
+
+**Plan length moved again.** The frozen GPT emits **3.465** valid actions/sequence against
+the end-to-end run's 3.027. Every RL run that has ever escaped the universal 3.000 constant
+(3.959 and 3.295 at levels 20–30, 3.465 here) used a pretrained decoder; every one that did
+not sits at 3.000 ± 0.01. Three for three. §11.3 showed the pretrained checkpoint carries 11
+distinct plan lengths before RL starts; this says some of that survives RL training. **That
+is the adaptive-replanning thesis's starting point, and it now has a working configuration
+behind it rather than an offline measurement.**
+
+**SGF.** Frozen GPT 7.91 generations/episode vs frozen MLP 11.30 — a 1.43× reduction, against
+1.7–3.5× for the end-to-end pairs (§11.7). The replanning advantage is still present when
+both decoders are frozen, but smaller, which is consistent with the paper's own finding that
+pre-training itself lowers SGF (Appendix G) — less headroom left for the architecture to buy.
 
 ### 11.6 Tooling added
 
