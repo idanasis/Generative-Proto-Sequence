@@ -72,6 +72,41 @@ TOTAL_STEPS="${4:-1000000}"
 START_LEVEL="${5:-1}"
 MAX_LEVEL="${6:-14}"
 PAPER_DECODER="${7:-0}"
+
+# 8th arg: actor_learning_rate. Empty (the default) uses the Config default 1e-4 and
+# reproduces every historical j2 run bit-for-bit.
+#
+# WHY THIS EXISTS. Our one paper-comparable cell (RESULTS.md Table 7) puts the MLP at 0.198
+# frozen / 0.498 end-to-end against the paper's 0.85 / 0.90 -- same map, pair count, level
+# range and budget. SGF reproduces within ~20% in both modes and in the right direction;
+# only ASR misses.
+#
+# The paper GRID-SEARCHES PER ENVIRONMENT and reports the best (its Tables 21-22):
+#
+#     actor_learning_rate              [1e-3, 1e-4, 1e-5]   <- only 3-valued one, spans 100x
+#     buffer_size                      [10000, 50000]
+#     tau                              [0.01, 0.005]
+#     actor_target_network_frequency   [10, 100]
+#     actor_linear_layers              ["512,32", "512,128,32"]
+#
+# = 48 configurations per environment, and it reports the best of 48 x 5 seeds. EVERY ONE of
+# this repo's Config defaults sits INSIDE that grid (1e-4 / 50000 / 0.005 / 100 /
+# [512,128,32], gps_simplegrid_levels.py:147-230). So we are not outside their search space;
+# we are at ONE of its 48 points, compared against their maximum over all 48. That is the
+# leading explanation for the ASR gap and it has never been tested.
+#
+# actor_learning_rate first: it is the widest knob, and `16x16_room_v1` is the map the paper
+# itself flags as slow-converging (0.85 at 1.5M, never reaching 0.9).
+#
+#   j2 16x16_room_v1 100 1 1500000 20 30 1 1e-3
+#   j2 16x16_room_v1 100 1 1500000 20 30 1 1e-5
+#
+# HOW TO READ IT. If either lands near 0.8, the Table 7 gap is a grid-search artifact and the
+# write-up can state that as a measured fact rather than a conjecture. If both stay near 0.2,
+# the hypothesis is dead and the gap is structural -- a more alarming result, because it
+# would mean our reproduction of the paper's own decoder is broken somewhere, and every
+# MLP-column number in RESULTS.md would need re-examining before publication.
+ACTOR_LR="${8:-}"
 WORKTREE="${HOME}/gps-mlp-baseline"
 
 if [ -z "${MAP}" ]; then
@@ -99,6 +134,11 @@ if [ "${NONDETERMINISTIC}" != "0" ]; then
     DET_ARGS=(--no-torch_deterministic)
 fi
 
+LR_ARGS=()
+if [ -n "${ACTOR_LR}" ]; then
+    LR_ARGS=(--actor_learning_rate "${ACTOR_LR}")
+fi
+
 # Default: from scratch, end-to-end -- as every historical j2 run.
 PRETRAIN_ARGS=(--train_decoder_end_to_end --no-initialize_decoder_from_pretrained)
 if [ "${PAPER_DECODER}" != "0" ]; then
@@ -106,7 +146,7 @@ if [ "${PAPER_DECODER}" != "0" ]; then
 fi
 
 cd "${WORKTREE}" || exit 1
-echo "=== J2: map=${MAP}  train_pairs=${TRAIN_PAIRS}  nondeterministic=${NONDETERMINISTIC}  total_steps=${TOTAL_STEPS}  levels=${START_LEVEL}-${MAX_LEVEL}  paper_decoder=${PAPER_DECODER}  from $(pwd) at $(git rev-parse --short HEAD) ==="
+echo "=== J2: map=${MAP}  train_pairs=${TRAIN_PAIRS}  nondeterministic=${NONDETERMINISTIC}  total_steps=${TOTAL_STEPS}  levels=${START_LEVEL}-${MAX_LEVEL}  paper_decoder=${PAPER_DECODER}  actor_lr=${ACTOR_LR:-default-1e-4}  from $(pwd) at $(git rev-parse --short HEAD) ==="
 
 START=$(date +%s)
 
@@ -122,6 +162,7 @@ poetry run python gps_simplegrid_levels.py \
     --start_level "${START_LEVEL}" \
     --max_level "${MAX_LEVEL}" \
     "${PRETRAIN_ARGS[@]}" \
+    "${LR_ARGS[@]}" \
     "${DET_ARGS[@]}"
 
 END=$(date +%s)
