@@ -34,11 +34,12 @@ GPT = minGPT causal decoder (this work). MLP = the paper's decoder, run unmodifi
 >
 > Both decoders now reach ~1.0 on `24x24_empty`, so that cell is a tie, not a win.
 >
-> **Third claim, added 2026-12-01 (Table 8):** a pretrained + frozen decoder — the paper's
-> actual protocol — **helps by ~+0.25–0.31 at short horizons and hurts by ~−0.24–0.30 at long
-> ones, for both decoders alike.** Everything in Tables 1–6 runs end-to-end, i.e. **GPS-E2E,
-> not GPS**. Pretraining is also the only intervention that has ever made plan length vary
-> under RL (3 runs for 3).
+> **Third claim (Table 8, updated 2026-12-15):** a pretrained + frozen decoder — the paper's
+> actual protocol — **compresses success into a narrow band**, lifting weak configurations and
+> capping strong ones. At levels 1–14 every frozen cell lands in 0.648–0.827 where the
+> end-to-end cells span 0.399–0.825; at levels 20–30 the band sits lower and costs both arms.
+> Everything in Tables 1–6 runs end-to-end, i.e. **GPS-E2E, not GPS**. Pretraining is also the
+> only intervention that has ever made GPT plan length vary under RL (4 runs for 4).
 >
 > **Decoder size is therefore a variable, not a constant, in this document.** Tables 1, 4
 > and 6 use 26,688. **Table 2b and the 500-pair section under it use 1,192 and are the
@@ -448,74 +449,103 @@ These are **not comparable to anything above** — different level ranges, diffe
 
 ---
 
-## Table 8 — pretrained + frozen decoder, at our level range (2026-12-01)
+## Table 8 — pretrained + frozen decoder, at our level range (updated 2026-12-15)
 
-`16x16_room_v1`, **100 pairs, 1M steps, levels 1–14** — same cell as Table 2b's `room_v1`
-row, so this is comparable to the rest of this document. Jobs 24545029 / 24545031.
+The paper's own protocol — pretrain the decoder offline, freeze it during RL — run at **our**
+level range so it is comparable to the rest of this document. Everything else here is
+end-to-end, i.e. **GPS-E2E, not GPS**.
+
+`16x16_room_v1`, **100 pairs, 1M steps, levels 1–14** (same cell as Table 2b's `room_v1` row).
+Jobs 24545029 / 24545031 / 24659562 / 24659563.
 
 | decoder | frozen pretrained | end-to-end | Δ freeze |
 |---|---|---|---|
-| GPT 1,192 | **0.827** | 0.520 *(n=2: .498 / .541)* | **+0.307** |
-| MLP 2,466 | **0.746** | 0.507 | **+0.239** |
+| GPT 1,192 | **0.810** *(n=2: .827 / .792)* | 0.520 *(n=2: .498 / .541)* | **+0.290** |
+| MLP 2,466 | **0.771** *(n=2: .746 / .796)* | 0.507 | **+0.264** |
 
-Set against Table 7's cell, which is the same experiment at the paper's level range:
+`16x16_obstacles_v1_25p`, same configuration. Jobs 24659564 / 24659565, n=1.
 
-| levels | steps | GPT: frozen − e2e | MLP: frozen − e2e |
+| decoder | frozen pretrained | end-to-end | Δ freeze |
 |---|---|---|---|
-| **1–14** (ours) | 1.0M | **+0.307** | **+0.239** |
-| 20–30 (paper's) | 1.5M | −0.237 | −0.300 |
+| GPT 1,192 | 0.715 | **0.825** | **−0.110** |
+| MLP 2,466 | **0.648** | 0.399 | **+0.249** |
 
-**The sign of the pretraining effect depends on the horizon, and both decoders agree at both
-horizons.** Freezing a pretrained decoder is worth ~+0.25 to +0.31 on short paths and costs
-~−0.24 to −0.30 on long ones. That it reproduces across two architectures as different as a
-1,192-parameter Transformer and a 2,466-parameter MLP is the strongest argument that it is
-real rather than a seed.
+And Table 7's cell, the same experiment at the paper's level range (1.5M, levels 20–30, n=1):
 
-### Why, and how to test it cheaply
+| | frozen | e2e | Δ freeze |
+|---|---|---|---|
+| GPT 1,192 | 0.616 | 0.853 | −0.237 |
+| MLP 2,466 | 0.198 | 0.498 | −0.300 |
+
+### What the six cells actually say
+
+**Not** "freezing helps at short horizons and hurts at long ones for both decoders" — that
+was the `room_v1`-only reading and `obstacles_25p` breaks it, where freezing *costs* the GPT
+0.110 while *buying* the MLP 0.249.
+
+What fits all of it: **the frozen decoder compresses outcomes into a band.** Every frozen
+cell at levels 1–14 lands in **0.648–0.827** regardless of decoder or map, while the matching
+end-to-end cells span **0.399–0.825**. Freezing lifts whatever sat below the band and pulls
+down whatever sat above it:
+
+| cell | e2e | frozen | |
+|---|---|---|---|
+| MLP, `obstacles_25p` | 0.399 | 0.648 | lifted |
+| GPT, `room_v1` | 0.520 | 0.810 | lifted |
+| MLP, `room_v1` | 0.507 | 0.771 | lifted |
+| GPT, `obstacles_25p` | **0.825** | 0.715 | **pulled down** |
+
+At levels 20–30 the band sits lower — 0.198 to 0.616 — and so costs both arms. The band's
+*height* is what depends on horizon, not the sign of the effect.
+
+### Why the band, and how to test it
 
 The pretraining corpus is generated with `transitions_left=1`
 (`generative/models/dense_autoencoder/db/generate_valid_sequences.py`): all 400 sequences are
 a straight line or a single L-turn. The paper's Appendix M.1 states the same five constraints,
-so this is by design.
+so this is deliberate, not an oversight.
 
-On a 1–14-step path, a straight-or-one-turn plan covers a large share of the route, and the
-frozen decoder acts as a good prior — better than anything the actor can learn from 100 pairs
-of RL signal. On a 20–30-step path, several direction changes are required, the frozen
-repertoire no longer covers the route, and the inability to adapt becomes the binding
-constraint.
+A frozen decoder can only emit what that corpus taught it, so it imposes both a floor (a
+competent prior, better than 100 pairs of RL signal can buy from scratch) and a ceiling (no
+adaptation to the specific map). The band's height should then track how much of a typical
+optimal path a straight-or-one-turn plan covers — high at 1–14 steps, low at 20–30.
 
-**That predicts something specific:** regenerating the corpus at `transitions_left=2` or `3`
-(2,320 / 9,040 sequences) should shrink the 20–30 penalty while leaving the 1–14 gain intact.
-No other explanation on the table makes that prediction, which makes it the cheapest way to
-confirm or kill this reading. Pretraining costs 8 minutes on CPU.
+**Testable:** regenerating the corpus at `transitions_left=2` (400 → 2,320 sequences) should
+raise the ceiling — most visibly at levels 20–30, and on `obstacles_25p` where the ceiling
+currently costs the GPT 0.110. Pretraining is 8 minutes on CPU; the RL runs are the cost.
 
-### Plan length escaped the constant again
+### Plan length escaped the constant, four times out of four
 
-The frozen GPT emits **3.465** valid actions per sequence; the end-to-end run emits 3.027.
-Across every run in this project, the three that broke the universal 3.000 plan-length
-constant (3.959 and 3.295 at levels 20–30, 3.465 here) are exactly the three that used a
-pretrained decoder. Every end-to-end run sits at 3.000 ± 0.01.
+Every GPT run with a pretrained decoder has broken the universal 3.000 plan-length constant:
+**3.465** and **3.455** (`room_v1`, two seeds), **3.353** (`obstacles_25p`), and the
+levels-20–30 figures in §11.3 of EVIDENCE.md. Every from-scratch GPT run in this project sits
+at **3.000 ± 0.01** — including the matching end-to-end `room_v1` run at 3.027.
 
 Four decoder-architecture levers failed to make plan length vary at all (see *In flight*).
-Pretraining does it, three times out of three. For a thesis on adaptive replanning this is
-the configuration to build on.
+Pretraining does it every time. **For a thesis on adaptive replanning, this is the
+configuration to build on** — it is the only one where the quantity you want to make
+state-dependent is not pinned to a constant before you start.
 
 ### What this does and does not establish
 
-- **Established:** pretraining + freezing changes success by ±0.24–0.31 depending on horizon,
-  consistently across both decoders; and it is the only intervention that has made plan
-  length non-constant under RL.
-- **Not established:** that the GPT beats the MLP in the frozen column. **0.827 vs 0.746 is
-  +0.081, below the 0.094 noise floor at 100 pairs**, and both cells are n=1. Two more seeds
-  are needed before that comparison is quotable.
-- **Scope:** one map, `room_v1`, at each horizon. The two horizons also differ in budget
-  (1M vs 1.5M); the larger budget is on the worse-scoring side, so budget cannot explain the
-  flip, but it is not a clean single-variable A/B.
+- **Established:** a pretrained+frozen decoder moves success by −0.11 to +0.29 at levels 1–14
+  and −0.24 to −0.30 at levels 20–30, with the direction set by where the end-to-end baseline
+  sat relative to the band. Replicated n=2 on `room_v1`.
+- **Established:** pretraining is the only intervention that has made GPT plan length
+  non-constant under RL, 4/4.
+- **NOT established — withdrawn:** that the GPT beats the MLP in the frozen column. With the
+  second seed in, `room_v1` is **0.810 vs 0.771 = +0.039**, and within-arm seed spread (0.035
+  and 0.050) is as large as the gap. `obstacles_25p` shows +0.067 at n=1. Both are under the
+  0.094 noise floor at 100 pairs. **Treat the frozen column as a tie.**
+- **Scope:** two maps at levels 1–14, one at levels 20–30, which also differs in budget
+  (1M vs 1.5M). The larger budget is on the worse-scoring side, so budget cannot explain the
+  band being lower there, but it is not a clean single-variable A/B.
 
-**SGF.** Frozen GPT 7.91 generations/episode against frozen MLP 11.30 — 1.43×, against the
-1.7–3.5× the end-to-end pairs show in Table 1. The replanning advantage survives freezing but
-shrinks, consistent with the paper's own Appendix G finding that pre-training by itself
-lowers SGF: there is less left for the architecture to buy.
+**SGF survives freezing.** GPT against MLP generations per episode: 7.34 vs 10.36 and
+7.91 vs 11.30 (`room_v1`, two seeds), 7.83 vs 11.96 (`obstacles_25p`) — **1.41× to 1.53×**,
+against 1.7–3.5× for the end-to-end pairs in Table 1. The replanning advantage is still there
+when both decoders are frozen, but smaller, consistent with the paper's Appendix G finding
+that pre-training by itself lowers SGF: less headroom left for the architecture to buy.
 
 ---
 
