@@ -284,6 +284,69 @@ what Phase 2 needs (adaptive threshold; then Atari).
 
 ---
 
+## Developer notes (2026-12-19, review against `11f00f7`)
+
+Corrections and additions found while checking the tasks against the code. Where a note
+conflicts with a task above, the note wins.
+
+**Working order.** The longest chain is T5 → T6 → T7 → T8, and T7 is a decision point: a low
+correlation adds the temporal-distance term (doc 4.3) before T8. Do the risky part first:
+**T5 → T4 → T6 → T7 (decision) → T1 → T3 → T8 → T9 → T10 → T11.** T1 and T3 edit the same
+two execution loops, so do them one after the other, not in parallel. T6 and T7 run on the
+lr-1e-4 development checkpoints. Pull them from the cluster first.
+
+**Setup (before any task).**
+- `tests/` does not exist. Create it and the pytest setup. T1, T3, T4 and T5 all need it.
+- "Flag off = identical to `main`" (ground rules, T3 (a)) needs something to compare against.
+  Before the first code change, run one short seeded run on `main` and save its logged
+  returns as the reference. Re-use the same command for every flag-off check.
+
+**T1.**
+- Compute the intended position with plain arithmetic (`agent_xy + MOVES[action]`, then the
+  same bounds/obstacle check `step()` uses). It **must not** draw from `self.np_random`: one
+  extra draw changes every random number after it and breaks the flag-off check.
+- `sticky_action_prob` and `is_slippery` also change the action
+  (`_apply_stochastic_action`, `:419`–`:448`). `slipped` should cover all three noise sources,
+  since it compares positions, not which mechanism fired. Test it with each source on its own.
+- Vector envs reset automatically. On the step where an episode ends, the info sits under
+  `infos["final_info"]` (see how `gps_simplegrid_levels.py:622` handles it). Read `slipped`
+  from there too, or the last step's slip is lost.
+
+**T3 step 4: two buffer writes need fixing, not one.**
+- The sub-sequence loop right after the full push (`gps_simplegrid_levels.py:2611`–`:2650`)
+  slices `action_to_store[start_index:]`, which also includes actions that were never run.
+  For a plan cut after `n_exec` actions, use `action_to_store[start_index:n_exec]` and pad to
+  the full length (pad = `len(plan) - (n_exec - start_index)`, not `start_index`). Check
+  that `range(1, len(sequence_obs) - 2, ...)` still gives valid start points when
+  `sequence_obs` is short.
+- The full push stores `actor_proto_plan_emb`, the actor's latent for the **whole** plan.
+  When `include_actor_embedding_in_critic_input` is on, a cut plan needs the latent of the
+  executed prefix instead: recompute it with `decoder.model.forward(..., get_z=True)` the
+  way the sub-sequence path does (`:2633`). Otherwise the critic sees the plan that was
+  meant, not the one that ran.
+- The test for (b) should check both writes.
+
+**T5.** `embed()` switches the actor to eval mode, so it must restore the previous mode
+afterwards (`was_training = self.training; ...; self.train(was_training)`). Otherwise calling
+it during training silently freezes batch-norm statistics.
+
+**T6.** The decoder's tokens are 4 actions + EOS (`mingpt_decoder.py:36`), and the pretrained
+decoder emits plans of different lengths (mean 3.35–3.47). "The plan's last token" means the
+position of the **last executed action** (or the EOS position, so pick one and say which),
+looked up per sample. It does not mean the last position of the padded sequence: that would
+read padding for every short plan.
+At T8 time, a plan cut short by the monitor never gets a new target: ĝ is computed once at
+plan start, so that is fine.
+
+**T9.** The open-loop row has to reproduce T0's numbers, so it must run on the T0 checkpoints,
+not the development ones. The `eval_checkpoint.py` monitor flags and `r1` can still be built
+and tested with `every_k` before T0 finishes.
+
+**T7 → T8.** Fix the margin `m` per map from T7 (the per-step median can differ between
+`room_v1` and `obstacles_25p`). Make `replan_margin` a per-run flag; don't hard-code it.
+
+---
+
 ## Later (not Phase 1 unless T7 or T9 says so)
 
 - **Temporal-distance term** (doc 4.3) — only if T7's correlation is low.
