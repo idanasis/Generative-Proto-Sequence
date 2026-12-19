@@ -1,0 +1,294 @@
+# Phase 1 — end-state monitor on the grids: task list
+
+Source of truth for the design: the plan doc, section 4 ("Replanning trigger: end-state
+monitor"), subsections 4.1–4.4. This file turns 4.4 (Phase 1) into small, ordered tasks.
+Code references are against `main` at `11f00f7`.
+
+**Phase 1 in one paragraph.** After every executed action, compare where the agent actually
+is with where the current plan was supposed to end, and replan when that distance has grown
+past a fixed margin. The "where it should end" is the **target**, predicted by a small head on
+the decoder (Option A). "Where it is" is the actor's own embedding of the current state
+(Option A). Distance is plain Euclidean distance between the two, checked once against BFS
+steps on the grid. Phase 2 (adaptive threshold, then Atari) and Option B (world model) are
+out of scope here.
+
+## Ground rules (from CLAUDE.md — apply to every task)
+
+- Build on the **pretrained + frozen decoder**, shape **1 layer / 2 heads / 8 embd (1,192
+  params)**, `actor_learning_rate 1e-3`. Not the end-to-end default.
+- Every new behaviour behind a **default-off flag**. With the flag off, a run must be
+  bit-identical to `main` (check with a short seeded run, compare logged returns).
+- **Two seeds per config** at 100 pairs; `--no-torch_deterministic` for independent seeds.
+- **1M steps** minimum for any training run. Pin `--gpus=gtx_1080:1`.
+- New sbatch files go in `sbatch/` as an `r*` family (r = replanning), each documenting its
+  hypothesis and how to read the result, in the style of `j1_gpt_map.sbatch`.
+- Record results in `EVIDENCE.md` as a new §12 when a task produces numbers.
+
+## Dependency order
+
+```
+T0 ─────────────────────────────────────────┐
+T1 ──────┐                                   │
+T3 ──────┼─ T8 ─ T9 (eval-time closed loop) ─ T10 (train with monitor) ─ T11 (write-up)
+T4 ──┐   │   ▲
+T5 ─ T6 ─┴ T7┘
+```
+
+T1, T3, T4, T5 can start in parallel. T0 is cluster time only and should start first.
+There is no T2: slip counting is part of T1.
+
+---
+
+## T0 — Reference runs: open loop, with noise
+
+**Goal.** The baseline every Phase 1 number is compared against, and the checkpoints the
+monitor will be evaluated on (T9).
+
+**Check first.** Nothing in `RESULTS.md` / `EVIDENCE.md` matches: the closest cells (frozen
+1/2/8 on `room_v1` and `obstacles_25p`, §11.9) ran at `actor_lr` 1e-4 and without noise, and
+no run in the repo has used noise at all. Before submitting, check what is still running on
+`main`. Two ways to keep T0 small:
+- the **minimum** is the noise-0.1 arm only (4 runs); the noise-0 arm is context, not needed
+  for the open-loop vs monitor comparison;
+- the existing lr-1e-4 checkpoints (jobs 24545029/31, 24659562/64) are good enough as
+  **development models** for T5–T8 while the T0 runs train.
+
+**Do.**
+1. If `generative/models/dense_autoencoder/gptVAE_l1_h2_e8_in10_lat16_var1_ep5000_seed42.pt`
+   does not exist on the cluster, pretrain it:
+   `sbatch sbatch/p1_pretrain_decoder.sbatch 5000 1 2 8`.
+2. Add noise to the run configuration. `random_action_prob` already exists in `Config`
+   (`gps_simplegrid_levels.py:131`) and reaches the env through `make_env` (`:346`), but
+   `j1_gpt_map.sbatch` cannot pass it. Create `sbatch/r0_openloop_noise.sbatch` (copy of
+   `j1` with the positional chain fixed to: frozen pretrained 1/2/8 checkpoint, levels 1–14,
+   `actor_lr 1e-3`, 1M steps, 100 pairs) taking `<map> <random_action_prob>`.
+3. Submit, two seeds each:
+   - maps: `16x16_room_v1`, `16x16_obstacles_v1_25p`
+   - `random_action_prob`: 0 and 0.1 (noise is on in train, val and test envs alike)
+
+**Done when.** 8 runs finished; test ASR / SGF / PER recorded in a table in `EVIDENCE.md` §12.1;
+checkpoint directories noted (`runs/<run_name>/`). If 0.1 noise costs less than ~0.03 ASR on
+both maps, also submit 0.2 — replanning needs headroom to show anything.
+
+---
+
+## T1 — `slipped` flag in the environment, counted in the logs
+
+**Goal.** Ground truth for "a deviation happened", needed to count false alarms (doc 4.4,
+Test bullet).
+
+**Where.** `gym_simplegrid/envs/simple_grid_levels.py`: `step()` (`:452`),
+`_apply_stochastic_action()` (`:409`), `get_info()` (`:636`).
+
+**Do.** In `step()`, compute where the **intended** action would have moved the agent and
+where it actually ended. Return in the info dict:
+- `slipped`: `True` if the actual position differs from the intended position (so a random
+  action that happens to equal the intended one is **not** a slip);
+- `intended_action`, `actual_action` (ints).
+
+Keep `get_info()`'s existing `agent_xy` key unchanged.
+
+**Done when.** A unit test (new `tests/test_slipped.py`) shows: with all noise at 0,
+`slipped` is always `False`; with `random_action_prob=1.0` on an open map, the slip rate over
+10k steps is between 0.5 and 0.8 (3 of 4 random actions differ from the intended one, a bit
+less where both moves hit a wall); `agent_xy` behaviour is unchanged.
+
+**Then count them.** Where plans are executed — the training loop's per-action `while` loop
+at `gps_simplegrid_levels.py:1882`, and for evaluation the per-action loop in
+`ActionGen.get_reward_per_sequence` (`generative/models/dense_autoencoder/decoder_utils.py:294`,
+called from `eval_model` at `gps_simplegrid_levels.py:603`) — read `infos["slipped"]` after
+each `envs.step`, accumulate per episode, and log `mean_slips_per_episode` next to the
+existing test metrics (where `mean_num_decoder_generations` is logged, and in the
+`wandb.run.summary` mirror). A noisy eval logs a non-zero value, a noise-free one logs 0, and
+no other metric changes.
+
+---
+
+## T3 — Monitor scaffold: early exit from a plan, flag-off identical
+
+**Goal.** The plumbing that lets a plan stop early and replan from the current state, with
+the guards, before any real signal exists.
+
+**Do.**
+1. New module `generative/replanning/monitor.py` with a class `ReplanMonitor`:
+   - `start(plan_actions, obs0)` at plan start;
+   - `should_replan(obs_t, step_idx) -> bool` after each executed action;
+   - the three guards from the doc, each a config value:
+     - **warm-up**: never fire during the first `replan_warmup` steps of a plan (default 2);
+     - **margin**: fire only if `d_t > d_0 + replan_margin` (the distance itself comes later,
+       in T8);
+     - **debounce**: fire only if the condition held on `replan_debounce` consecutive steps
+       (default 2).
+2. Config: `replan_monitor: str = "off"` plus `replan_warmup`, `replan_margin`,
+   `replan_debounce`. Add a test-only mode `"every_k"` that fires after exactly k steps, to
+   exercise the plumbing.
+3. Hook it into both execution loops (the two locations in T1): when `should_replan` returns
+   `True`, stop executing the remaining actions. The outer loop then generates a new plan
+   from the current observation, as it already does after a finished plan.
+4. **Replay buffer correctness.** The full-sequence push at `gps_simplegrid_levels.py:2600`
+   stores `action_to_store` (the whole plan) with the end state. When a plan is cut short it
+   must store only the **executed prefix**, padded the same way the sub-sequence pushes pad
+   (`:1979`). The cut-off actions were never run, so storing them would label the critic
+   with a lie.
+5. Metrics: `mean_replans_per_episode` (early exits only, not normal plan ends) and
+   `mean_false_alarms_per_episode` (early exits where no slip happened since that plan
+   started — uses T1).
+
+**Done when.** (a) Flag off: a short seeded run is bit-identical to `main`. (b) `every_k`
+with k=1 makes SGF ≈ episode length and `mean_replans_per_episode` > 0; buffer entries for
+cut plans contain only executed actions (assert in a test).
+
+---
+
+## T4 — BFS step distances on the grid
+
+**Goal.** Exact step distances between cells, for the BFS check (T7). Not used by the monitor
+at run time.
+
+**Where.** `SimpleGridEnv.find_path` / `get_path_length` (`simple_grid_levels.py:1010`)
+already run BFS for one pair; `precompute_path_lengths` (`simplegrid_dataset.py:33`) loops it
+over all pairs.
+
+**Do.** New `generative/replanning/grid_bfs.py` with
+`all_pairs_steps(obstacles) -> dict[(xy, xy), int]`: BFS from every free cell, computed once
+per map and cached.
+
+**Done when.** Unit tests: on a small hand-made map, distances match hand counts; on
+`16x16_room_v1`, `all_pairs_steps` agrees with `get_path_length` on 200 random pairs.
+
+---
+
+## T5 — Option A state embedding: `Actor.embed()`
+
+**Goal.** The embedding of the actual state, φ(s), from the actor's own network.
+
+**Where.** `generative/models/actor_cnn.py`, `Actor.forward` (`:161`): CNN → positional
+features → `linear_heads`. Default `actor_linear_layers` is `[512, 128, 32]`
+(`gps_simplegrid_levels.py:230`).
+
+**Do.** Add `Actor.embed(obs)` returning the activations of head 0's **last hidden layer**
+(32-dim with the default layers), in eval mode, under `torch.no_grad()`. Do not use the raw
+CNN + positional features: on 16x16 they are ~11k dimensions.
+
+**Done when.** Shape test `(B, 32)`; calling `embed` does not change `forward`'s output or
+any parameter; batch-norm layers are in eval mode inside `embed`.
+
+---
+
+## T6 — Target head (Option A): predict where the plan ends
+
+**Goal.** ĝ: the predicted embedding of the state the plan should end in (doc 4.1).
+
+**Where.** `generative/models/dense_autoencoder/mingpt_decoder.py`: `_forward_trunk`
+(`:386`) returns only logits; `forward` (`:310`) is the teacher-forced path.
+
+**Do.**
+1. Add a `return_hidden=True` option to `_forward_trunk` / `forward` that also returns the
+   trunk output **before** `self.head` (shape `(B, T, n_embd)`).
+2. New `generative/replanning/target_head.py`: `TargetHead(n_embd=8, emb_dim=32)` — a
+   linear layer from the decoder's hidden state at the plan's **last token** to the
+   embedding size (≈ 264 params for 8 → 32). The decoder stays frozen; only the head trains.
+   (The doc describes an extra "target" token; reading the last token's hidden state is the
+   same idea without needing an 11th position slot in the frozen `pos_emb`.)
+3. New script `fit_target_head.py`: load a T0 checkpoint (actor + frozen decoder), roll the
+   agent out on the train split, and collect (start obs, executed plan, end obs). Train the
+   head with MSE between ĝ and `Actor.embed(end obs)` (stop-gradient on the embedding).
+   Save `runs/<run_name>/target_head.pt`.
+
+**Done when.** On a held-out set of rollouts the head's error is clearly below a baseline
+that predicts the start state's embedding (ĝ = φ(s₀)); report both numbers. Training takes
+minutes, not hours.
+
+---
+
+## T7 — BFS check: does embedding distance count steps?
+
+**Goal.** Doc 4.4, Comparison bullet: check the distance once against BFS. This sets the
+margin and decides whether the temporal-distance term is needed.
+
+**Do.** New script `bfs_check.py`, on a T0 checkpoint + T6 head:
+- **Does the embedding count steps?** For many pairs of real states (same goal, agent on two
+  different free cells), record (a) BFS steps between the two cells (T4) and (b) ‖φ(sᵢ) − φ(sⱼ)‖
+  (T5). Report the Spearman correlation and the median embedding distance per BFS step.
+- **Is the target accurate?** Over held-out rollouts, report ‖ĝ − φ(s_end)‖ in the same
+  units (median, and as a number of "steps" using the per-step median above).
+- Write a CSV and a scatter plot.
+
+**Done when.** Numbers in `EVIDENCE.md` §12.2 for both maps, with a recommendation:
+- **correlation ≥ ~0.7**: margin `m` = embedding distance of 1–2 steps (from the
+  per-step median); proceed to T8;
+- **correlation clearly lower**: the distance does not count steps — open a follow-up task
+  for the temporal-distance term (doc 4.3) before T9.
+
+---
+
+## T8 — Monitor mode `embedding_a`
+
+**Goal.** The real Phase 1 signal inside T3's scaffold.
+
+**Do.** Add `replan_monitor="embedding_a"`:
+- at plan start: ĝ = `TargetHead(decoder hidden at last plan token)` (T6),
+  d₀ = ‖φ(s₀) − ĝ‖ (T5);
+- after each action: dₜ = ‖φ(sₜ) − ĝ‖; fire per T3's guards with `replan_margin` = m from T7.
+- Config `target_head_path` to load T6's weights.
+
+The target is where **this plan** should end, not the episode's goal.
+
+**Done when.** On a noise-free eval of a T0 checkpoint, the monitor rarely fires (report
+`mean_replans_per_episode`); on a noisy eval it fires more, and mostly after slips (report
+the false-alarm share).
+
+---
+
+## T9 — Eval-time closed loop on the T0 checkpoints
+
+**Goal.** First Phase 1 result, without retraining: does replanning help a policy trained
+open loop?
+
+**Do.** Extend `eval_checkpoint.py` to accept the monitor flags. New
+`sbatch/r1_eval_monitor.sbatch`. On each T0 checkpoint trained with noise 0.1, evaluate on
+the test split with noise 0.1:
+- open loop (monitor off) — must reproduce T0's test numbers;
+- `embedding_a` with margin m and 2m, warm-up 0 and 2, debounce 1 and 2.
+
+Report per cell: ASR, SGF, PER, `mean_replans_per_episode`, `mean_false_alarms_per_episode`,
+`mean_slips_per_episode`. Add the replan-every-step baseline (`every_k` with k=1) as the
+most-robust, most-expensive reference.
+
+**Done when.** A table in `EVIDENCE.md` §12.3. The question it answers: at what margin does
+ASR rise over open loop, and what does it cost in SGF and false alarms?
+
+---
+
+## T10 — Train with the monitor on
+
+**Goal.** Closed loop during training too, since the buffer then sees cut plans (T3 step 4).
+
+**Do.** `sbatch/r2_train_monitor.sbatch`: same as T0 with noise 0.1 plus `embedding_a`, using
+the best margin and guards from T9. The target head is fitted at the start from the frozen
+decoder and refitted periodically (or trained online with its MSE loss on replay batches —
+pick one, state why in the sbatch header). Two seeds per map.
+
+**Done when.** Test numbers next to T0 and T9 in `EVIDENCE.md` §12.4: does training with the
+monitor beat evaluating with it?
+
+---
+
+## T11 — Write-up and Phase 1 gate
+
+**Do.** Summarise §12 in `RESULTS.md` (new table: open loop vs eval-time monitor vs
+trained-with-monitor, per map, with seed spreads). State the margin and guards chosen. List
+what Phase 2 needs (adaptive threshold; then Atari).
+
+**Done when.** The plan doc's Phase 1 can be marked done with numbers.
+
+---
+
+## Later (not Phase 1 unless T7 or T9 says so)
+
+- **Temporal-distance term** (doc 4.3) — only if T7's correlation is low.
+- **Goal term** L_goal (doc 4.1) — optional; needs a "goal-state" observation (agent placed
+  on the goal cell) embedded with `Actor.embed`, and a small λ.
+- **Option B, small world model** (doc 4.2) — encoder E + predictor P trained
+  self-predictively on replay data, P rolled through the plan for the target. A separate task
+  set once Option A has Phase 1 numbers to beat.
