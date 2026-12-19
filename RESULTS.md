@@ -9,28 +9,37 @@ Task: from-scratch end-to-end RL, `--train_decoder_end_to_end
 GPT = minGPT causal decoder (this work). MLP = the paper's decoder, run unmodified from the
 `6f627a2` code drop.
 
-> ## 🛑 READ BEFORE QUOTING ANY MLP NUMBER (2026-12-19)
+> ## ✅ THE LEARNING-RATE SCARE, RESOLVED (2026-12-19)
 >
 > **Every run in this file, both arms, used `actor_learning_rate` 1e-4.** The paper
 > grid-searches it over [1e-3, 1e-4, 1e-5] per environment and reports the best. On the one
-> cell where we have tested it (Table 7: `room_v1` @100, levels 20–30, 1.5M, frozen MLP),
-> 1e-4 scores **0.198** and 1e-3 scores **0.836** — and 1e-3 reproduces the paper's ASR, SGF
-> *and* PER simultaneously. **The learning rate is worth 0.64 on that cell.**
+> paper-comparable cell (Table 7: `room_v1` @100, levels 20–30, 1.5M, frozen MLP), 1e-4
+> scores **0.198** and 1e-3 scores **0.836** — and 1e-3 reproduces the paper's ASR, SGF *and*
+> PER simultaneously. **The learning rate is worth 0.64 on that cell.**
 >
-> The comparison here is internally fair — both arms got 1e-4 — but that is not the same as
-> a fair comparison, and **Table 2b is exposed**: its headline "GPT wins outright at 100
-> pairs" (0.785 vs 0.644) is driven by `obstacles_25p` (+0.426) and `obstacles_15p` (+0.332),
-> the two cells where a mis-tuned MLP would look exactly like a GPT advantage.
+> That put **Table 2b** at risk: its headline "GPT wins outright at 100 pairs" (0.785 vs
+> 0.644) is driven by `obstacles_25p` and `obstacles_15p` — the two cells where a mis-tuned
+> MLP would look exactly like a GPT advantage. **Both arms have now been re-run at 1e-3 on
+> both maps** (jobs 25665098–101, 100 pairs, levels 1–14, 1M, end-to-end):
+>
+> | map | MLP 1e-4 → 1e-3 | GPT 1e-4 → 1e-3 |
+> |---|---|---|
+> | `obstacles_15p` | 0.636 → **0.327** | 0.957/0.978 → **0.979** |
+> | `obstacles_25p` | 0.399/0.468 → **0.277** | 0.846/0.803 → **0.864** |
+>
+> **The MLP gets worse, not better. The margin widens. Table 2b is safe.**
 >
 > **Status of each claim:**
 > - Table 7 (paper reproduction) — **resolved, reproduces at 1e-3.**
-> - Table 1 (500 pairs, tie) — **probably safe**; both arms sit near ceiling, little room for
->   lr to matter. Unverified.
-> - **Table 2b (100 pairs, GPT wins) — NOT SAFE TO PUBLISH** until both arms are re-run at
->   1e-3 on `obstacles_25p` and `obstacles_15p`.
-> - Table 8 (frozen decoder band) — unverified at 1e-3.
+> - **Table 2b (100 pairs, GPT wins) — SAFE**, now measured at both learning rates.
+> - Table 1 (500 pairs, tie) — probably safe; both arms sit near ceiling. Unverified at 1e-3.
+> - Table 8 (frozen decoder band) — unverified at 1e-3, and the one still worth testing:
+>   frozen is the regime where 1e-3 helped.
 >
-> `j1` and `j2` now both take an `actor_lr` argument (last positional) so this is testable.
+> ⚠ **Do not generalize 1e-3.** It wins in the frozen / levels-20–30 / 1.5M regime and loses
+> in the end-to-end / levels-1–14 / 1M regime. Choose it per regime and say which you
+> measured. `j1` and `j2` both take an `actor_lr` argument (last positional).
+> EVIDENCE.md §11.10.
 
 > ## ⚠ THE HEADLINE (2026-11-18)
 >
@@ -445,11 +454,12 @@ at 0.198/0.195, so the 0.64 spread is the learning rate and nothing else.
 **The reproduction succeeds.** The earlier reading — "SGF reproduces, ASR does not, probably
 hyperparameters" — was right about the cause and is now measured rather than conjectured.
 
-⚠️ **But read the warning at the top of this file.** Every number in Tables 1–6 and 8, both
-arms, used 1e-4. This cell shows 1e-4 costing the MLP 0.64 on one map. The exposure is
-Table 2b, whose headline GPT win is driven by the two cells where a mis-tuned MLP would look
-exactly like a GPT advantage. Until both arms are re-run at 1e-3 on those cells, Table 2b's
-margin is not safe to publish.
+✅ **And it does not threaten Table 2b — measured, not assumed.** Every number in Tables 1–6
+and 8, both arms, used 1e-4, and this cell shows 1e-4 costing the MLP 0.64 here. Both arms
+have since been re-run at 1e-3 on the two cells Table 2b's margin rests on: the MLP got
+**worse** (0.636 → 0.327 on `obstacles_15p`, 0.399/0.468 → 0.277 on `obstacles_25p`) and the
+GPT did not move. The 0.64 effect is confined to this regime — frozen decoder, levels 20–30,
+1.5M — and reverses at levels 1–14. EVIDENCE.md §11.10.
 
 The paper also draws exploration sequences from the same 400-sequence PSD pool (its §4.3);
 **this repo does too** — `gps_simplegrid_levels.py:1656` builds the pool from

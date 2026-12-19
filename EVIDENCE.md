@@ -1497,10 +1497,40 @@ Both are under the 0.094 noise floor at 100 pairs (§11.5). **The frozen column 
 This is the second time a sub-floor gap in this project read as a result at n=1 — see also
 rule 1 in §2.
 
-### 11.10 Every run in this project used the wrong learning rate (2026-12-19)
+### 11.10 The actor learning rate — a large effect, confined to one regime (2026-12-19)
 
 §11.8.3 reproduces the paper at `actor_learning_rate` **1e-3**, where the repo default and
-every run ever launched here used **1e-4**. On that cell the difference is **0.64 ASR**.
+every run ever launched here used **1e-4**. On that cell the difference is **0.64 ASR**. That
+raised the obvious question: if 1e-4 cripples the MLP on one cell, does it do so on the cells
+Table 2b rests on?
+
+**Measured, four runs, 2026-12-19. It does not — it does the opposite.**
+
+| map | arm | 1e-4 | 1e-3 | Δ | 1e-3 job |
+|---|---|---|---|---|---|
+| `obstacles_15p` | MLP | 0.636 | **0.327** | **−0.309** | 25665099 |
+| `obstacles_15p` | GPT | 0.957 / 0.978 | **0.979** | ~0 | 25665101 |
+| `obstacles_25p` | MLP | 0.399 / 0.468 | **0.277** | **−0.157** | 25665098 |
+| `obstacles_25p` | GPT | 0.846 / 0.803 | **0.864** | +0.040 | 25665100 |
+
+100 pairs, levels 1–14, 1M steps, end-to-end from scratch, both arms — the Table 2b
+configuration with one variable changed. Both MLP drops clear the 0.094 noise floor.
+
+**The effect reverses with regime:**
+
+| regime | 1e-3 vs 1e-4 |
+|---|---|
+| frozen pretrained, `room_v1`, levels 20–30, 1.5M | **+0.638** (0.198 → 0.836) |
+| end-to-end, obstacles, levels 1–14, 1M | **−0.157 to −0.309** (MLP), ~0 (GPT) |
+
+Four things differ between those rows — decoder mode, map family, level range and budget —
+so this does not isolate a cause. What it establishes is that **1e-3 is a fix for the
+paper-protocol cell, not a global upgrade**, and that a blanket "use 1e-3" rule is wrong.
+
+**Caveat on the 25p MLP cell.** `25665098` peaked at step 1,000,000 — exactly the budget, so
+by rule 6 in §2 its 0.277 is a floor, and 1e-3 may be converging *slower* here rather than to
+a worse optimum. `25665099` peaked at 635k and needs no such caveat. The direction is not in
+doubt either way.
 
 The paper grid-searches `actor_learning_rate` [1e-3, 1e-4, 1e-5], `buffer_size`
 [10000, 50000], `tau` [0.01, 0.005], `actor_target_network_frequency` [10, 100] and
@@ -1510,28 +1540,27 @@ repo's defaults sits inside that grid (`gps_simplegrid_levels.py:147-230`). We r
 
 **What this does and does not threaten.**
 
-| claim | exposure |
+| claim | status |
 |---|---|
 | §11.8.3 / Table 7 — paper reproduction | **resolved**, reproduces at 1e-3 |
-| §11.7 / Table 1 — 500-pair tie | **probably safe**: both arms 0.95–1.00, little headroom for lr. Unverified. |
-| §11.1 / Table 2b — **GPT wins at 100 pairs** | **NOT SAFE.** The margin is carried by `obstacles_25p` (+0.426) and `obstacles_15p` (+0.332) — precisely where a mis-tuned MLP reads as a GPT win. |
-| §11.9 / Table 8 — frozen-decoder band | unverified at 1e-3 |
+| §11.1 / Table 2b — **GPT wins at 100 pairs** | **SAFE, measured at both rates.** At 1e-3 the margin *widens*: +0.652 (15p), +0.587 (25p) |
+| §11.7 / Table 1 — 500-pair tie | probably safe: both arms 0.95–1.00, little headroom for lr. Still unverified at 1e-3. |
+| §11.9 / Table 8 — frozen-decoder band | unverified at 1e-3. Frozen is the regime where 1e-3 helped, so this is the one left worth testing. |
 | §11.2 — 24x24 solved by decoder size | **safe**: that is a GPT-vs-GPT comparison, same lr both sides |
 
-**The honest framing for a write-up.** The comparison is *internally* fair — both arms got
-1e-4 — but "internally fair at a setting that cripples one arm" is not a fair comparison, and
-a reviewer who knows the paper's grid will ask. The 500-pair tie is defensible as-is because
-saturation leaves little room; the 100-pair win is not, until measured.
+**The honest framing for a write-up.** Both arms got 1e-4 everywhere, which is internally
+fair; the live worry was that it was fair *at a setting that cripples one arm*, which a
+reviewer who knows the paper's grid would ask about. That worry is now answered for the cells
+it threatened: at 1e-3 the MLP does worse, so 1e-4 was not handicapping it at levels 1–14.
+State both regimes, and do not quote the 0.64 figure without saying which cell it came from.
 
-**Minimum to make Table 2b publishable: 4 runs** — both arms at 1e-3 on `obstacles_25p` and
-`obstacles_15p` @100. If the MLP jumps and the GPT does not, the 100-pair claim is withdrawn.
-If both jump, it survives. If neither moves, lr sensitivity is specific to the long-horizon
-regime and Table 2b was never at risk.
-
-**Lesson for §2's rules.** Rule 2 says "one variable per run, built on the current best
-config". Nothing in this project ever established that the default config *was* a good config
-— it was inherited and never questioned, across ~100 runs and four months. A single 10-hour
-job at a different learning rate, run at any point, would have caught it.
+**Lesson for §2's rules, which survives the reversal.** Nothing in this project ever
+established that the inherited default config *was* a good config — it went unquestioned
+across ~100 runs and four months, and a single 10-hour job would have caught the paper-cell
+failure at any point. What changed is the verdict, not the lesson: the default turns out to
+be defensible in the regime this repo actually ran in and indefensible in the paper's. Test
+an inherited knob — and verify the fix in the regime you intend to use it in, not the one
+where you found it.
 
 ### 11.6 Tooling added
 

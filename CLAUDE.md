@@ -42,12 +42,15 @@ trusting anything you read in a log or in wandb.
 
 ## Non-negotiables
 
-- **`actor_learning_rate` 1e-3, not the 1e-4 default.** On the one cell where all three were
-  measured (`room_v1` @100, levels 20–30, 1.5M, frozen MLP) the default scores **0.198** and
-  1e-3 scores **0.836**, reproducing the paper's ASR, SGF *and* PER at once. Every run in
-  this repo before 2026-12-19 used 1e-4, both arms, every table — see `EVIDENCE.md` §11.10
-  for which published claims that puts at risk. **Nothing in this project ever established
-  that the inherited default config was a good config.** Question it for any new knob.
+- **`actor_learning_rate` is regime-specific. 1e-3 is not a global default.** On the
+  paper-protocol cell (`room_v1` @100, levels 20–30, 1.5M, frozen MLP) the 1e-4 default
+  scores **0.198** and 1e-3 scores **0.836**, reproducing the paper's ASR, SGF *and* PER at
+  once. In this repo's own regime — end-to-end, obstacles, levels 1–14, 1M — it goes the
+  other way: the MLP falls 0.636 → 0.327 and 0.399 → 0.277 while the GPT is unchanged.
+  **Use 1e-4 at levels 1–14, 1e-3 for the paper cell, and state which you measured.**
+  `EVIDENCE.md` §11.10. **Nothing in this project ever established that the inherited default
+  config was a good config** — question it for any new knob, and verify the fix in the regime
+  you intend to use it in, not the one where you found it.
 - **Noise floor is map- and regime-dependent.** ~0.094 at 100 training pairs, ~0.015 at 500.
   A difference smaller than that is not a result. **Two seeds per config at 100 pairs.**
   `--no-torch_deterministic` makes a re-run an independent sample — `j1` passes it,
