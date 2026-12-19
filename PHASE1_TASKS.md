@@ -46,10 +46,10 @@ added and decided along the way is logged in
 | task | status | where it stands |
 |---|---|---|
 | T0 Reference runs (open loop, noise) | in progress, other session | `sbatch/r0_openloop_noise.sbatch` on `main` |
-| Setup: flag-off reference run | running | CPU jobs 25667923 / 25667924 (identical, to confirm it repeats) |
+| Setup: flag-off reference run | running (rerun) | 25668855 / 25668856, 24 GB, worktree `../gps-ref` at `11f00f7`. First attempt OOM-killed at 8 GB |
 | T5 `Actor.embed()` | **done** | `checks/check_t5_embed.py` 9/9 on the cluster (`f77142a`) |
 | T4 BFS step distances | **done** | `checks/check_t4_grid_bfs.py` 9/9 on the cluster (`8842476`) |
-| T6 Target head | check passed; **smoke test OK, real fits to submit** | `checks/check_t6_target_head.py` 12/12 (`5658931`). Two startup crashes fixed (25668189/90, 25668328/29). Smoke test on 3 pairs passed (`96a1a78`) |
+| T6 Target head | check passed; smoke test OK; **real fits running** (25668819 `room_v1`, 25668820 `obstacles_25p`) | `checks/check_t6_target_head.py` 12/12 (`5658931`). Two startup crashes fixed (25668189/90, 25668328/29). Smoke test on 3 pairs passed (`96a1a78`) |
 | T7 BFS check (decision point) | smoke test OK; gate fixed, to run after T6 | The gate is now the **≤5-step Spearman**, errors are in units of m1 (the 1-step distance). See the log. **Paused here until the T6 and T7 results are in** |
 | T1 `slipped` flag + counts | not started | |
 | T3 Monitor scaffold | not started | |

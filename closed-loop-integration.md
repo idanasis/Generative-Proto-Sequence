@@ -17,6 +17,21 @@ newest at the bottom. One line or a few per entry: what, where, why.
   writes, validation evals and the final test eval (with the cycle stop). Every later
   flag-off check reruns this exact command and must match it exactly. The two jobs first
   confirm that the run repeats at all.
+  - *Result:* 25667924 was **OOM-killed at 8 GB** partway through training, and 25667923
+    has the same limit. My mistake: training jobs here request 24 GB (`r0`, `j1`).
+  - **Rerun from an untouched tree.** By then the cluster clone had pulled additive
+    Phase 1 code (`Actor.embed`, `return_hidden`). A reference taken from changed code
+    can't prove that flags-off code matches the original. So the reference runs from a git
+    worktree at **`11f00f7`** (this branch's base, = `main`'s Python), 24 GB, two identical
+    jobs as before.
+  - Rerun: jobs **25668855 / 25668856**, worktree `~/gps-ref`. Plain `python` with
+    `gps_env` (not `poetry run`, which may not find the env in a new folder). The decoder
+    checkpoint is read from the main clone by absolute path. Every later flag-off check uses
+    this exact command.
+  - The two landed on **different CPU types** (`ise-cpu-intl-15`, `ise-cpu256-31`). If
+    their logs differ, suspect per-CPU floating-point differences before anything else,
+    and rerun both on one machine type (`--nodelist`). Either way, later flag-off checks
+    must run on the same machine type as the reference they're compared against.
   - *Result:* pending.
 
 ## T5: `Actor.embed()`
@@ -171,6 +186,8 @@ newest at the bottom. One line or a few per entry: what, where, why.
       `PHASE1_TASKS.md` T7, which doesn't say over which pairs.
     - New output line: "median L2 grows up to N steps, then flat". The monitor can't tell
       a deviation of N steps from a larger one, so this caps what the distance can see.
+  - Smoke run on the fixed script (`714977a`): **SMOKE OK**, all new lines present
+    (≤5-step ρ marked as the one that decides, "grows up to 6 steps", errors as × m1).
   - Reports Spearman for **all pairs** and for **pairs ≤ 5 steps apart**. The monitor only
     sees small deviations, so the local number matters as much as the global one.
   - Reports the median L2 per BFS step, plus the median L2 at exactly 1 step and at 2 steps.
