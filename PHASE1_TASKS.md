@@ -53,6 +53,9 @@ no run in the repo has used noise at all. Before submitting, check what is still
 - the existing lr-1e-4 checkpoints (jobs 24545029/31, 24659562/64) are good enough as
   **development models** for T5–T8 while the T0 runs train.
 
+`sbatch/r0_openloop_noise.sbatch` is now on `main`. Its example uses noise 0.25, the paper's
+random-action level, rather than the 0.1 in step 3 below.
+
 **Do.**
 1. If `generative/models/dense_autoencoder/gptVAE_l1_h2_e8_in10_lat16_var1_ep5000_seed42.pt`
    does not exist on the cluster, pretrain it:
@@ -88,7 +91,7 @@ where it actually ended. Return in the info dict:
 
 Keep `get_info()`'s existing `agent_xy` key unchanged.
 
-**Done when.** A unit test (new `tests/test_slipped.py`) shows: with all noise at 0,
+**Done when.** A quick check script (run once, output noted in the commit) shows: with all noise at 0,
 `slipped` is always `False`; with `random_action_prob=1.0` on an open map, the slip rate over
 10k steps is between 0.5 and 0.8 (3 of 4 random actions differ from the intended one, a bit
 less where both moves hit a wall); `agent_xy` behaviour is unchanged.
@@ -125,6 +128,10 @@ the guards, before any real signal exists.
 3. Hook it into both execution loops (the two locations in T1): when `should_replan` returns
    `True`, stop executing the remaining actions. The outer loop then generates a new plan
    from the current observation, as it already does after a finished plan.
+   In evaluation, `get_reward_per_sequence` already stops a plan early when it revisits a
+   cell (cycle detection, `decoder_utils.py:266`–`:304`). The monitor's exit sits next to
+   that rule: count monitor replans separately from cycle stops, so neither inflates the
+   other.
 4. **Replay buffer correctness.** The full-sequence push at `gps_simplegrid_levels.py:2600`
    stores `action_to_store` (the whole plan) with the end state. When a plan is cut short it
    must store only the **executed prefix**, padded the same way the sub-sequence pushes pad
@@ -136,7 +143,8 @@ the guards, before any real signal exists.
 
 **Done when.** (a) Flag off: a short seeded run is bit-identical to `main`. (b) `every_k`
 with k=1 makes SGF ≈ episode length and `mean_replans_per_episode` > 0; buffer entries for
-cut plans contain only executed actions (assert in a test).
+cut plans contain only executed actions (a short script that inspects the buffer after a
+few cut plans).
 
 ---
 
@@ -153,7 +161,7 @@ over all pairs.
 `all_pairs_steps(obstacles) -> dict[(xy, xy), int]`: BFS from every free cell, computed once
 per map and cached.
 
-**Done when.** Unit tests: on a small hand-made map, distances match hand counts; on
+**Done when.** Quick check: on a small hand-made map, distances match hand counts; on
 `16x16_room_v1`, `all_pairs_steps` agrees with `get_path_length` on 200 random pairs.
 
 ---
@@ -170,7 +178,7 @@ features → `linear_heads`. Default `actor_linear_layers` is `[512, 128, 32]`
 (32-dim with the default layers), in eval mode, under `torch.no_grad()`. Do not use the raw
 CNN + positional features: on 16x16 they are ~11k dimensions.
 
-**Done when.** Shape test `(B, 32)`; calling `embed` does not change `forward`'s output or
+**Done when.** Quick check: output shape `(B, 32)`; calling `embed` does not change `forward`'s output or
 any parameter; batch-norm layers are in eval mode inside `embed`.
 
 ---
@@ -296,7 +304,10 @@ two execution loops, so do them one after the other, not in parallel. T6 and T7 
 lr-1e-4 development checkpoints. Pull them from the cluster first.
 
 **Setup (before any task).**
-- `tests/` does not exist. Create it and the pytest setup. T1, T3, T4 and T5 all need it.
+- No pytest. The repo has never had a test suite and Phase 1 does not add one. "Check" in
+  the tasks means a short script run once, with its output noted in the commit message or in
+  `EVIDENCE.md` §12. Two checks are not optional, because a silent bug there corrupts
+  training: the slip rate (T1) and the cut-plan buffer contents (T3 (b)).
 - "Flag off = identical to `main`" (ground rules, T3 (a)) needs something to compare against.
   Before the first code change, run one short seeded run on `main` and save its logged
   returns as the reference. Re-use the same command for every flag-off check.
@@ -307,7 +318,7 @@ lr-1e-4 development checkpoints. Pull them from the cluster first.
   extra draw changes every random number after it and breaks the flag-off check.
 - `sticky_action_prob` and `is_slippery` also change the action
   (`_apply_stochastic_action`, `:419`–`:448`). `slipped` should cover all three noise sources,
-  since it compares positions, not which mechanism fired. Test it with each source on its own.
+  since it compares positions, not which mechanism fired. Check it with each source on its own.
 - Vector envs reset automatically. On the step where an episode ends, the info sits under
   `infos["final_info"]` (see how `gps_simplegrid_levels.py:622` handles it). Read `slipped`
   from there too, or the last step's slip is lost.
@@ -324,7 +335,7 @@ lr-1e-4 development checkpoints. Pull them from the cluster first.
   executed prefix instead: recompute it with `decoder.model.forward(..., get_z=True)` the
   way the sub-sequence path does (`:2633`). Otherwise the critic sees the plan that was
   meant, not the one that ran.
-- The test for (b) should check both writes.
+- The buffer check for (b) covers both writes.
 
 **T5.** `embed()` switches the actor to eval mode, so it must restore the previous mode
 afterwards (`was_training = self.training; ...; self.train(was_training)`). Otherwise calling
