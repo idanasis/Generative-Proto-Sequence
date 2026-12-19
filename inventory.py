@@ -15,14 +15,18 @@ Reads the same `=== J1:` / `=== J2:` header line the sbatch scripts echo, so eve
 matters is parsed generically as key=value -- new sbatch arguments show up here with no
 change to this file. Success is the test-set figure compare_runs.py reports.
 
-RUNS THAT DIED have no WALL_CLOCK_HOURS and no success; they print with `status=DIED` rather
-than being silently dropped, because a missing cell and a crashed cell are different problems.
+RUNS WITH NO END MARKER have no WALL_CLOCK_HOURS. That is true of a crashed run AND of one
+still in progress, which this cannot tell apart from the log alone -- so it splits on log
+age: UNFINISHED (touched within the hour, probably running) vs NO-END (stale, probably
+crashed). `squeue --me` is authoritative. They are printed rather than dropped, because a
+missing cell and a crashed cell are different problems.
 """
 
 from __future__ import annotations
 
 import argparse
 import re
+import time
 from pathlib import Path
 
 LOG_DIR = Path("sbatch/logs")
@@ -83,9 +87,25 @@ def parse(path: Path) -> dict | None:
     # j2 has no `decoder=` field; it is always the paper's 2,466-param MLP.
     row.setdefault("decoder", "MLP-2466" if row["arm"] == "J2" else "?")
 
+    # j1 echoes freeze=1 unconditionally, but DECODER_FREEZE is only consulted when a
+    # checkpoint was passed. Printing frz=1 next to pretrained=no reads as "frozen from
+    # scratch", which is not a thing. Blank it so the column means what it says.
+    if row.get("pretrained", "none") in ("none", "-"):
+        row["freeze"] = "-"
+
     hours = HOURS.search(text)
-    row["status"] = "ok" if hours else "DIED"
-    row["hours"] = hours.group(1) if hours else "-"
+    if hours:
+        row["status"] = "ok"
+        row["hours"] = hours.group(1)
+    else:
+        # No WALL_CLOCK_HOURS means the script never reached its last line -- which is TRUE
+        # OF A RUN STILL IN PROGRESS as well as a crashed one. Calling both "DIED" reads as
+        # a failure report on jobs that are fine, so split on how recently the log was
+        # touched. This is a heuristic: `squeue --me` is authoritative, and a job whose node
+        # died can leave a stale-but-recent log. Treat UNFINISHED as "go look", not "broken".
+        age_min = (time.time() - path.stat().st_mtime) / 60
+        row["status"] = "UNFINISHED" if age_min < 60 else "NO-END"
+        row["hours"] = f"{age_min / 60:.1f}+"
 
     for name, pat in (("success", SUCCESS), ("bestval", BEST_VAL),
                       ("beststep", BEST_STEP), ("gens", GENS)):
@@ -101,20 +121,27 @@ def main() -> None:
     ap.add_argument("--map", help="substring filter on the map name")
     ap.add_argument("--pairs", help="exact train_pairs filter")
     ap.add_argument("--arm", choices=["J1", "J2"])
-    ap.add_argument("--died", action="store_true", help="only runs that did not finish")
+    ap.add_argument("--unfinished", action="store_true",
+                help="runs with no end marker: still running, or crashed")
     ap.add_argument("--csv", action="store_true")
     args = ap.parse_args()
 
     logs = sorted(Path(args.dir).glob("*.out"))
-    rows = [r for r in (parse(p) for p in logs) if r]
+    parsed = [(p, parse(p)) for p in logs]
+    rows = [r for _, r in parsed if r]
+    # Logs from sbatch families other than j1/j2 (e*, a*, b*, d*, f*, g*, h1_mlp_*, k1_*)
+    # echo a different header and are invisible to this parser. Dropping them silently is how
+    # a run looks MISSING when it is only UNREADABLE -- which is what sent us hunting for the
+    # corridors MLP cells. Name the families so the blind spot is visible.
+    skipped = sorted({p.stem.rsplit("-", 1)[0] for p, r in parsed if not r})
     if args.map:
         rows = [r for r in rows if args.map in r.get("map", "")]
     if args.pairs:
         rows = [r for r in rows if r.get("train_pairs") == args.pairs]
     if args.arm:
         rows = [r for r in rows if r["arm"] == args.arm]
-    if args.died:
-        rows = [r for r in rows if r["status"] == "DIED"]
+    if args.unfinished:
+        rows = [r for r in rows if r["status"] != "ok"]
 
     rows.sort(key=lambda r: (r.get("map", ""), r.get("train_pairs", ""),
                              r.get("pretrained", ""), r["arm"], r["job"]))
@@ -138,8 +165,17 @@ def main() -> None:
         for t in table:
             print("  ".join(v.ljust(w) for v, w in zip(t, widths)))
 
-    n_died = sum(1 for r in rows if r["status"] == "DIED")
-    print(f"\n{len(rows)} runs" + (f", {n_died} DIED" if n_died else ""))
+    if skipped:
+        print(f"\n{len(logs) - len(rows)} log(s) NOT PARSED -- no `=== J1:`/`=== J2:` header, "
+              f"so they are absent from the table above.")
+        print(f"  Families: {', '.join(skipped)}")
+        print("  Search them directly, e.g.:  grep -l '<map>' sbatch/logs/<family>-*.out")
+
+    n_unf = sum(1 for r in rows if r["status"] != "ok")
+    print(f"\n{len(rows)} runs parsed"
+          + (f", {n_unf} with no end marker (UNFINISHED = log touched within the hour,"
+             " probably still running; NO-END = stale, probably crashed."
+             " `squeue --me` is authoritative)" if n_unf else ""))
 
 
 if __name__ == "__main__":
