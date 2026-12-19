@@ -28,15 +28,21 @@
 #                               EVIDENCE.md 11.3, 11.9.
 #   1 layer / 2 heads / 8 embd  1,192 params. The historical 2/4/32 is 26,688 -- 10.8x the
 #                               MLP it replaces -- and overfits. EVIDENCE.md 11.1.
-#   actor_learning_rate 1e-3    the repo default 1e-4 scored 0.198 where 1e-3 scored 0.836 on
-#                               the one cell where all three were measured. EVIDENCE.md 11.10.
+#   actor_learning_rate 1e-4    NOT 1e-3. Two reasons. (a) The 1e-3 result (0.198 -> 0.836)
+#                               is confined to the paper's regime -- frozen, room_v1, levels
+#                               20-30, 1.5M. At levels 1-14 it REVERSES: jobs 25665098-101
+#                               put the MLP at 0.636 -> 0.327 and 0.399 -> 0.277 with the GPT
+#                               unmoved. (b) More decisive: the noise-0 cells listed below,
+#                               which this is measured against, were run at 1e-4. Using 1e-3
+#                               would confound the cost of noise with the cost of the
+#                               learning rate. EVIDENCE.md 11.10.
 #   levels 1-14, 100 pairs      matches RESULTS.md Table 8, so the noise-0 cells there are
-#   1M steps                    directly comparable IF you also run this at lr 1e-4.
+#   1M steps                    directly comparable.
 #
-# ** VERIFY 1e-3 BEFORE TRUSTING A BATCH OF THESE. ** The learning-rate result was measured
-# on the MLP, frozen, room_v1, levels 20-30, 1.5M. Using it here changes decoder, map family,
-# level range and budget at once. Jobs 25665100/25665101 give the first GPT-at-1e-3 evidence
-# at levels 1-14. If 1e-3 does not help the GPT there, run this at 1e-4 instead and say so.
+# ** THE lr QUESTION IS SETTLED FOR THIS CELL (2026-12-19). ** It was open when this script
+# was written. Four runs at levels 1-14 closed it: 1e-3 hurts the MLP and does nothing for
+# the GPT. Pass a 3rd argument only to run a deliberate different-lr arm, and record that
+# you did -- the default is what the reference cells used.
 #
 # HOW TO READ THE RESULT
 # ----------------------
@@ -73,8 +79,8 @@ source activate gps_env
 
 MAP="$1"
 NOISE="$2"
-# 3rd arg: override the learning rate if 1e-3 turns out to be wrong for this configuration.
-ACTOR_LR="${3:-1e-3}"
+# 3rd arg: override the learning rate. The 1e-4 default matches the noise-0 reference cells.
+ACTOR_LR="${3:-1e-4}"
 
 DECODER_CKPT="generative/models/dense_autoencoder/gptVAE_l1_h2_e8_in10_lat16_var1_ep5000_seed42.pt"
 
