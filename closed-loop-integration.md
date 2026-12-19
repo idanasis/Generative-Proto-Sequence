@@ -31,4 +31,21 @@ newest at the bottom. One line or a few per entry: what, where, why.
 - Check: `checks/check_t5_embed.py` covers shape, read-only, mode restored, `forward`
   unchanged, eval-mode batch norm, and that it is the right layer. It builds the actor with
   `num_heads=1` (= `n_proto_plan_candidates` in every Phase 1 run).
+  - *Result:* **9/9 PASS** on the cluster, committed as `f77142a`.
+
+## T4: BFS step distances
+
+- New package `generative/replanning/` (empty `__init__.py`) for all Phase 1 modules.
+- `generative/replanning/grid_bfs.py`:
+  - `all_pairs_steps(obstacles)` takes the env's 0/1 array (`env.unwrapped.obstacles`) and
+    returns `{((r1,c1),(r2,c2)): steps}`. A cell to itself is 0, and unreachable pairs are
+    left out (check with `.get(k, -1)`, which matches `get_path_length`'s −1).
+  - One BFS from each free cell, cached by the map's contents.
+  - Same move rule as `SimpleGridEnv.find_path` (4 neighbours, in bounds, free).
+- Decision: input is the obstacle **array**, not a map name. T7 already holds an env, and
+  this avoids a second copy of the map lookup.
+- Offline only: nothing in training or eval imports it.
+- Check: `checks/check_t4_grid_bfs.py` covers hand-counted distances on a 3×3 map with a
+  detour, an unreachable cell, and agreement with `get_path_length` on 200 random pairs on
+  both Phase 1 maps (`room_v1`, `obstacles_25p`).
   - *Result:* pending (run on the cluster).
