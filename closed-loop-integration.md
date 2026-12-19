@@ -32,7 +32,25 @@ newest at the bottom. One line or a few per entry: what, where, why.
     their logs differ, suspect per-CPU floating-point differences before anything else,
     and rerun both on one machine type (`--nodelist`). Either way, later flag-off checks
     must run on the same machine type as the reference they're compared against.
-  - *Result:* pending.
+  - *Result:* both finished, but **they do not repeat**. `grep -iE
+    "success|reward|saved to"` gives 256 vs 258 lines, and the files differ. A different
+    *count* means the runs behaved differently, not just that run names or timings in the
+    text differ. Cause not yet known; machine type is the prime suspect. Until it's
+    resolved, no flag-off check can be trusted, so T1 and T3 wait.
+  - **Where they split:** the training episode lines (`global_step=...`) are identical for
+    the first 18 episodes, then differ from **global_step 1346**. Learning starts at step
+    1000. So env, dataset and exploration seeding are fine, and the learning path differs.
+    Two candidates: floating-point differences between the CPU types, compounding through
+    updates (likely), or an unseeded random source in the update step (a real bug).
+  - **Decision: a flag-off check is one job on one node, not a stored reference.** New
+    `sbatch/r_flagoff_check.sbatch <dir_A> <dir_B> [extra flags for B]`. It runs A then B
+    back to back with the same config, filters both logs down to training-episode,
+    success and reward lines (run names masked), and prints `IDENTICAL` or the first
+    differing lines. Both runs get the same hardware, so a difference can only come from
+    the code. A stored reference would only be valid on the node type that produced it.
+    - Step 1: `r_flagoff_check ~/gps-ref ~/gps-ref` (same code twice) tells the two
+      candidates apart.
+    - Later checks: `r_flagoff_check ~/gps-ref ~/Generative-Proto-Sequence`.
 
 ## T5: `Actor.embed()`
 
@@ -152,7 +170,17 @@ newest at the bottom. One line or a few per entry: what, where, why.
   - **Decision: no render bypass.** A no-op `render()` subclass for speed was written and
     dropped. Correctness doesn't need it, and the smoke run can't separate setup time from
     rollout time. Real fits are submitted with `--time=0-06:00:00` instead of 2 h.
-  - Third run: pending → `EVIDENCE.md` §12 once in.
+  - Third run, jobs **25668819 / 25668820**: **done**, 617 s / 213 s. Results in
+    `EVIDENCE.md` §12.2:
+    - `room_v1`: held-out MSE 0.0028 → **0.0015 (0.53×)**, median 0.202 → 0.157.
+    - `obstacles_25p`: MSE 0.0032 → **0.0020 (0.63×)**, but median 0.153 → 0.157,
+      slightly *worse*. The head helps on large misses only.
+    - `hidden+start` was kept on both maps. The spec head (`hidden` alone) is close
+      (0.0016 / 0.0021).
+    - Target error ≈ one step's worth of distance, which bounds what T8 can detect.
+    - Held-out error < fit error in every row, because val pairs give more short plans
+      from failing episodes. The pairs are disjoint, so it's not a leak, but the held-out
+      mean is weighted toward failing episodes.
 - **Observation encoding (found while fixing):** `encode()` marks three cells: start (red
   tile), goal, and agent. So an observation depends on the episode's start cell, not only on
   the agent and goal. This matters for anything that builds observations by hand (T7).

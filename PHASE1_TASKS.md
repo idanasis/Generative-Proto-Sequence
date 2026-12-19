@@ -46,11 +46,11 @@ added and decided along the way is logged in
 | task | status | where it stands |
 |---|---|---|
 | T0 Reference runs (open loop, noise) | in progress, other session | `sbatch/r0_openloop_noise.sbatch` on `main` |
-| Setup: flag-off reference run | running (rerun) | 25668855 / 25668856, 24 GB, worktree `../gps-ref` at `11f00f7`. First attempt OOM-killed at 8 GB |
+| Setup: flag-off reference run | **does not repeat across nodes, investigating** | 25668855 / 25668856 (different CPU types) are identical until step 1346, then split, after learning starts at 1000. New `sbatch/r_flagoff_check.sbatch` runs both copies on one node. Next: run it with the same code twice. **Blocks T1/T3's flag-off checks** |
 | T5 `Actor.embed()` | **done** | `checks/check_t5_embed.py` 9/9 on the cluster (`f77142a`) |
 | T4 BFS step distances | **done** | `checks/check_t4_grid_bfs.py` 9/9 on the cluster (`8842476`) |
-| T6 Target head | check passed; smoke test OK; **real fits running** (25668819 `room_v1`, 25668820 `obstacles_25p`) | `checks/check_t6_target_head.py` 12/12 (`5658931`). Two startup crashes fixed (25668189/90, 25668328/29). Smoke test on 3 pairs passed (`96a1a78`) |
-| T7 BFS check (decision point) | smoke test OK; gate fixed, to run after T6 | The gate is now the **≤5-step Spearman**, errors are in units of m1 (the 1-step distance). See the log. **Paused here until the T6 and T7 results are in** |
+| T6 Target head | **done (dev checkpoints)**: `room_v1` passes; `obstacles_25p` passes on MSE only | Held-out MSE 0.53× / 0.63× the φ(s₀) baseline; `hidden+start` kept on both. `EVIDENCE.md` §12.2. Heads in `runs/<dev run>/target_head.pt` | `checks/check_t6_target_head.py` 12/12 (`5658931`). Two startup crashes fixed (25668189/90, 25668328/29). Smoke test on 3 pairs passed (`96a1a78`) |
+| T7 BFS check (decision point) | **running** (25677196 `room_v1`, 25677197 `obstacles_25p`) | The gate is now the **≤5-step Spearman**, errors are in units of m1 (the 1-step distance). See the log. **Paused here until the T6 and T7 results are in** |
 | T1 `slipped` flag + counts | not started | |
 | T3 Monitor scaffold | not started | |
 | T8 `embedding_a` monitor | not started | |

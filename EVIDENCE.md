@@ -1541,3 +1541,46 @@ job at a different learning rate, run at any point, would have caught it.
 | `sbatch/p1_pretrain_decoder.sbatch` | the above as a CPU job — no GPU slot. Note the name collides with `p1_full_1m.sbatch` |
 | `j1 <map> [weight] [pairs] [steps] [z_all] [n_layer] [n_head] [n_embd]` | args 6–8 are new; defaults 2/4/32 reproduce every prior run |
 | `j2 <map> [pairs] [nondeterministic]` | arg 3 is new; **1 is required for a real second seed** |
+
+---
+
+## 12. Phase 1 — closed-loop GPS: end-state monitor (from 2026-12-19)
+
+Task list: [`PHASE1_TASKS.md`](PHASE1_TASKS.md). Implementation log, including every
+decision: [`closed-loop-integration.md`](closed-loop-integration.md). §12.1 (T0 open-loop
+baselines under noise) is owned by the T0 session.
+
+### 12.2 Target head (T6) and BFS check (T7) — development checkpoints
+
+**Setting.** Development checkpoints only, **not** T0's: frozen pretrained 1/2/8 decoder,
+`actor_lr` **1e-4**, levels 1–14, 100 pairs, no noise, seed 123 —
+`room_v1` = `sage-dragon-136` (job 24545029), `obstacles_25p` = `young-lion-140`
+(job 24659564). Re-measure on the T0 checkpoints before quoting anything here as a Phase 1
+result.
+
+**T6 — does the target head beat "nothing moves"?** `fit_target_head.py`, noise-free
+open-loop rollouts, sampled plans, 5 per pair; fit on train pairs, scored on val pairs;
+only complete plans. Error = ‖ĝ − φ(s_end)‖ (φ = `Actor.embed`, 32-dim).
+
+| map | plans fit / held-out | baseline ĝ = φ(s₀): MSE / median L2 | head `hidden` (spec): MSE / median | head `hidden+start`: MSE / median | best vs baseline (MSE) |
+|---|---|---|---|---|---|
+| `room_v1` | 3,254 / 4,692 | 0.0028 / 0.202 | 0.0016 / 0.167 | **0.0015 / 0.157** | **0.53×** |
+| `obstacles_25p` | 3,563 / 6,470 | 0.0032 / 0.153 | 0.0021 / 0.174 | **0.0020 / 0.157** | **0.63×** |
+
+Jobs 25668819 / 25668820, 617 s / 213 s on CPU.
+
+- **`room_v1` passes** on both measures (median −22%).
+- **`obstacles_25p` passes on MSE only.** Its median error (0.157) is *above* the baseline's
+  (0.153): the head fixes the large misses (long plans) and does nothing for a typical plan.
+- **Target error is about one step's worth of distance** (smoke-run m1 ≈ 0.165 on
+  `room_v1`). That bounds how small a deviation T8 can detect — see T7's m1 below.
+- The spec head (`hidden` alone) is nearly as good as the residual one at full scale, so
+  the 8-dim decoder state does carry the plan's displacement. `hidden+start` was kept on
+  both maps.
+- ⚠ **Held-out error is below fit error in every row**, and val pairs produce more plans
+  per pair (the actor fails more on unseen pairs, so it makes many short plans that are easy
+  to predict). The held-out mean is weighted toward failing episodes. Not a leak — fit and
+  held-out are disjoint pairs — but don't read the held-out number as "typical plan
+  accuracy".
+
+**T7:** pending.
