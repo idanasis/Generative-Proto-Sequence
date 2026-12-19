@@ -63,6 +63,25 @@ def to_obs(env: SimpleGridEnv) -> np.ndarray:
     return env.encode().transpose(2, 0, 1)  # (H, W, 3) -> (3, H, W), as VecTransposeImage
 
 
+def make_grid_env(cfg: Config, random_action_prob: float = 0.0) -> SimpleGridEnv:
+    """A bare SimpleGridEnv configured like training's ``make_env``.
+
+    render_mode must be "rgb_array": reset() and step() always call render(), which raises
+    for the constructor's default None. The env must also be reset before encode().
+    Reward/encoding/observability settings come from cfg, as in make_env, so observations
+    match training's. Noise is only what ``random_action_prob`` says (slippery and sticky
+    actions stay off).
+    """
+    return SimpleGridEnv(obstacle_map=cfg.obstacle_map, max_level=cfg.max_level,
+                         render_mode="rgb_array",
+                         reward_strategy=cfg.reward_strategy,
+                         observation_encoding_strategy=cfg.observation_encoding_strategy,
+                         partial_observability_strategy=cfg.partial_observability_strategy,
+                         view_radius=cfg.view_radius,
+                         random_action_prob=random_action_prob,
+                         max_steps=cfg.max_episode_steps)
+
+
 def pair_options(pair) -> dict:
     """reset() options for a dataset entry (start, goal, level)."""
     start, goal, level = pair
@@ -73,9 +92,7 @@ def pair_options(pair) -> dict:
 @torch.no_grad()
 def collect(cfg: FitConfig, pairs, actor: Actor, decoder, device) -> dict:
     """Open-loop rollouts. Returns tensors for complete plans plus counts."""
-    env = SimpleGridEnv(obstacle_map=cfg.obstacle_map, max_level=cfg.max_level,
-                        random_action_prob=cfg.collect_random_action_prob,
-                        max_steps=cfg.max_episode_steps)
+    env = make_grid_env(cfg, random_action_prob=cfg.collect_random_action_prob)
     obs0_l, obs_end_l, z_l, plans = [], [], [], []
     n_plans = n_cut = n_empty = 0
     for p_i, pair in enumerate(pairs):
@@ -147,7 +164,7 @@ def load_models(cfg: Config, run_dir: Path):
     train_pairs, val_pairs, _, _ = dataset_setup(cfg, run_dir.name, max_level=cfg.max_level,
                                                  start_level=cfg.start_level)
 
-    probe = SimpleGridEnv(obstacle_map=cfg.obstacle_map, max_level=cfg.max_level)
+    probe = make_grid_env(cfg)
     probe.reset(options=pair_options(train_pairs[0]))  # encode() needs start/goal set
     obs_shape = to_obs(probe).shape
     actor = Actor(n_input_channels=obs_shape[0], n_output_channels=cfg.actor_n_output_channels,

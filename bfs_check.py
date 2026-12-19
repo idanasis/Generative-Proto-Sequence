@@ -32,7 +32,7 @@ import numpy as np
 import torch
 import tyro
 
-from fit_target_head import FitConfig, collect, load_models, pair_options, to_obs
+from fit_target_head import FitConfig, collect, load_models, make_grid_env, pair_options, to_obs
 from generative.replanning.grid_bfs import all_pairs_steps
 from generative.replanning.target_head import load_target_head, plan_hidden
 from gym_simplegrid.envs.simple_grid_levels import SimpleGridEnv
@@ -121,7 +121,7 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     actor, decoder, gpt, _, _, val_pairs, device = load_models(cfg, run_dir)
 
-    env = SimpleGridEnv(obstacle_map=cfg.obstacle_map, max_level=cfg.max_level)
+    env = make_grid_env(cfg)
     steps_table = all_pairs_steps(env.obstacles)
 
     # ---- 1. does the embedding count steps? ----

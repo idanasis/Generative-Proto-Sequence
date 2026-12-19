@@ -49,7 +49,7 @@ added and decided along the way is logged in
 | Setup: flag-off reference run | running | CPU jobs 25667923 / 25667924 (identical, to confirm it repeats) |
 | T5 `Actor.embed()` | **done** | `checks/check_t5_embed.py` 9/9 on the cluster (`f77142a`) |
 | T4 BFS step distances | **done** | `checks/check_t4_grid_bfs.py` 9/9 on the cluster (`8842476`) |
-| T6 Target head | check passed; **fit crashed, fixed, to rerun** | `checks/check_t6_target_head.py` 12/12 (`5658931`). Fits 25668189/90 crashed at startup (`encode()` before `reset()`), no data collected. Fix uncommitted |
+| T6 Target head | check passed; **fit crashed twice, fixed, smoke-test then rerun** | `checks/check_t6_target_head.py` 12/12 (`5658931`). Fits crashed at startup: 25668189/90 (`encode()` before `reset()`), 25668328/29 (`render_mode=None`). Fix uncommitted |
 | T7 BFS check (decision point) | fixed, to rerun after T6 | Jobs 25668212/13 hit the same crash. Also fixed: states now keep the pair's start cell fixed. **Paused here until the T6 and T7 results are in** |
 | T1 `slipped` flag + counts | not started | |
 | T3 Monitor scaffold | not started | |

@@ -117,7 +117,20 @@ newest at the bottom. One line or a few per entry: what, where, why.
   - **Fix:** the probe env is reset with the first train pair before `encode()`. A new
     helper, `pair_options(pair)`, builds the reset options and is used everywhere
     `fit_target_head.py` and `bfs_check.py` reset an env.
-  - Rerun: pending → `EVIDENCE.md` §12 once in.
+  - Rerun, jobs 25668328/29: **crashed again**, inside `reset()`:
+    `ValueError: Unsupported rendering mode None`. `reset()` and `step()` always call
+    `render()`, which accepts only `"human"` or `"rgb_array"`, and the constructor's
+    default is `None`. Training never hits this because `gym.make` passes `"rgb_array"`.
+  - **Fix:** every bare env now comes from one factory, `make_grid_env(cfg, random_action_prob)`
+    in `fit_target_head.py`, also used by `bfs_check.py`. It passes `render_mode="rgb_array"`
+    and the same reward, encoding, observability and `max_steps` settings as `make_env`. The
+    encodings already matched; the reward strategy didn't, but these scripts don't use
+    rewards. Matching by construction is safer.
+  - **Process change:** both crashes were in paths no check script exercised (the checks
+    never built a real env). From now on, a submit is preceded by a **smoke run on the
+    login node**: same script, 3 pairs, a few steps, output to `/tmp`. It takes seconds and
+    covers every env, model and file path the real run uses.
+  - Third run: pending → `EVIDENCE.md` §12 once in.
 - **Observation encoding (found while fixing):** `encode()` marks three cells: start (red
   tile), goal, and agent. So an observation depends on the episode's start cell, not only on
   the agent and goal. This matters for anything that builds observations by hand (T7).
