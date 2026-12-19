@@ -37,6 +37,27 @@ T5 ─ T6 ─┴ T7┘
 T1, T3, T4, T5 can start in parallel. T0 is cluster time only and should start first.
 There is no T2: slip counting is part of T1.
 
+## Status
+
+Updated as tasks move. The working order is in the Developer notes at the end. What was
+added and decided along the way is logged in
+[`closed-loop-integration.md`](closed-loop-integration.md).
+
+| task | status | where it stands |
+|---|---|---|
+| T0 Reference runs (open loop, noise) | in progress, other session | `sbatch/r0_openloop_noise.sbatch` on `main` |
+| Setup: flag-off reference run | running | CPU jobs 25667923 / 25667924 (identical, to confirm it repeats) |
+| T5 `Actor.embed()` | code written, check not run | `checks/check_t5_embed.py`, to run on the cluster |
+| T4 BFS step distances | next | |
+| T6 Target head | not started | needs a development checkpoint (24545029 / 24659562 / 24659564) |
+| T7 BFS check (decision point) | not started | |
+| T1 `slipped` flag + counts | not started | |
+| T3 Monitor scaffold | not started | |
+| T8 `embedding_a` monitor | not started | |
+| T9 Eval-time closed loop | not started | blocked on T0 checkpoints |
+| T10 Train with monitor | not started | |
+| T11 Write-up | not started | |
+
 ---
 
 ## T0 — Reference runs: open loop, with noise
@@ -313,7 +334,8 @@ lr-1e-4 development checkpoints. Pull them from the cluster first.
   returns as the reference. Re-use the same command for every flag-off check.
 
 **Branch.** This branch was cut at `11f00f7`. `sbatch/r0_openloop_noise.sbatch` arrived on
-`main` later (`5865eee`, merged in `56aaa2c`). Merge `main` in before starting code work.
+`main` later (`5865eee`, merged in `56aaa2c`). Decision: **don't merge `main` in**. The
+Python code is identical, and `r0` is T0's file, which none of the other tasks need.
 
 **Noise level: use the one T0 actually ran.** `r0`'s example uses 0.25 (the paper's level).
 T0 step 3, T9 ("noise 0.1") and T10 ("same as T0 with noise 0.1") still say 0.1. Wherever the

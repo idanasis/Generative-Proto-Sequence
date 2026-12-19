@@ -166,6 +166,26 @@ class Actor(nn.Module):
 
         return head_outputs
 
+    def embed(self, obs: torch.Tensor) -> torch.Tensor:
+        """State embedding phi(s) for the replanning monitor (Phase 1, Option A).
+
+        Activations of head 0's last hidden layer -- everything in that head except its
+        final Linear -- so 32-dim with the default ``linear_layers=[512, 128, 32]``. The raw
+        CNN + positional features are ~11k-dim on 16x16 and are deliberately not used.
+
+        Read-only: runs in eval mode (batch norm uses running statistics, no update) under
+        ``no_grad``, then restores the previous train/eval mode, so calling it mid-training
+        changes neither parameters nor batch-norm buffers.
+        """
+        was_training = self.training
+        self.eval()
+        try:
+            with torch.no_grad():
+                x = self._create_agent_goal_pe_features(obs, self.cnn(obs))
+                return self.linear_heads[0][:-1](x)
+        finally:
+            self.train(was_training)
+
     def _init_weights(self, module):
         if isinstance(module, nn.Conv2d):
             nn.init.kaiming_normal_(module.weight,
