@@ -146,6 +146,35 @@ DECODER_FREEZE="${10:-1}"
 START_LEVEL="${11:-1}"
 MAX_LEVEL="${12:-14}"
 
+# 13th arg: actor_learning_rate. Empty (the default) uses the Config default 1e-4 and
+# reproduces every run in this repo bit-for-bit.
+#
+# THIS IS NOT A TUNING KNOB, IT IS A CORRECTION. On `16x16_room_v1` @100, levels 20-30,
+# 1.5M, frozen pretrained decoder, the MLP scores:
+#
+#     actor_lr 1e-3  ->  ASR 0.836   SGF 15.41   PER 0.674     (job 25584076)
+#     actor_lr 1e-4  ->  ASR 0.198 / 0.195       PER 0.605     (jobs 24465045, 25018624)
+#     actor_lr 1e-5  ->  ASR 0.191   SGF 16.82   PER 0.646     (job 25584077)
+#
+# The paper reports 0.85 +/- 0.07 ASR, 16.27 SGF, 0.68 PER for this exact cell. At 1e-3 we
+# reproduce ALL THREE simultaneously; at the 1e-4 default we miss ASR by 0.65.
+#
+# EVERY RUN IN THIS REPOSITORY USED 1e-4, both arms, every table. The paper grid-searches
+# actor_learning_rate over [1e-3, 1e-4, 1e-5] per environment and reports the best; we took
+# one point of that grid and it is the wrong one on at least one map.
+#
+# WHAT THIS PUTS AT RISK. RESULTS.md Table 2b claims the GPT wins outright at 100 pairs
+# (0.785 vs 0.644), driven by `obstacles_25p` (+0.426) and `obstacles_15p` (+0.332) -- the
+# two cells where a mis-tuned MLP would look exactly like a GPT win. Before that claim can
+# be published, BOTH arms need re-running at 1e-3 on those cells. Table 1 (500 pairs) is
+# less exposed because both arms sit near ceiling there.
+#
+#   sbatch sbatch/j1_gpt_map.sbatch 16x16_obstacles_v1_25p 0.002 100 1000000 0 1 2 8 "" 1 1 14 1e-3
+#
+# Note the empty string for arg 9 (no checkpoint) and the 1/1/14 that follow it -- the
+# positional chain must be filled to reach arg 13.
+ACTOR_LR="${13:-}"
+
 if [ -z "${MAP}" ]; then
     echo "ERROR: pass the obstacle map, e.g."
     echo "  sbatch $0 16x16_obstacles_v1_25p"
@@ -176,13 +205,18 @@ if [ -n "${DECODER_CKPT}" ]; then
     PRETRAIN_ARGS+=(--decoder_model_path "${DECODER_CKPT}")
 fi
 
+LR_ARGS=()
+if [ -n "${ACTOR_LR}" ]; then
+    LR_ARGS=(--actor_learning_rate "${ACTOR_LR}")
+fi
+
 LENGTH_ARGS=()
 if [ "${LENGTH_WEIGHT}" != "0" ]; then
     LENGTH_ARGS=(--sequence_length_weight "${LENGTH_WEIGHT}"
                  --min_lengths_per_head 4 --max_lengths_per_head 10)
 fi
 
-echo "=== J1: map=${MAP}  length_weight=${LENGTH_WEIGHT}  train_pairs=${TRAIN_PAIRS}  total_steps=${TOTAL_STEPS}  z_all_positions=${Z_ALL_POSITIONS}  decoder=${DECODER_N_LAYER}L/${DECODER_N_HEAD}H/${DECODER_N_EMBD}E  pretrained=${DECODER_CKPT:-none}  freeze=${DECODER_FREEZE}  levels=${START_LEVEL}-${MAX_LEVEL} ==="
+echo "=== J1: map=${MAP}  length_weight=${LENGTH_WEIGHT}  train_pairs=${TRAIN_PAIRS}  total_steps=${TOTAL_STEPS}  z_all_positions=${Z_ALL_POSITIONS}  decoder=${DECODER_N_LAYER}L/${DECODER_N_HEAD}H/${DECODER_N_EMBD}E  pretrained=${DECODER_CKPT:-none}  freeze=${DECODER_FREEZE}  levels=${START_LEVEL}-${MAX_LEVEL}  actor_lr=${ACTOR_LR:-default-1e-4} ==="
 
 START=$(date +%s)
 
@@ -210,6 +244,7 @@ poetry run python gps_simplegrid_levels.py \
     --max_level "${MAX_LEVEL}" \
     "${LENGTH_ARGS[@]}" \
     "${ZPOS_ARGS[@]}" \
+    "${LR_ARGS[@]}" \
     --slurm_job_id "${SLURM_JOB_ID}"
 
 END=$(date +%s)

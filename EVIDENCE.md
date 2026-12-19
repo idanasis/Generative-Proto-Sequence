@@ -1359,10 +1359,20 @@ paper's GPS at 1.5M (5 seeds):
 | ours: GPT 1,192 frozen | 0.616 | 10.94 | 0.590 |
 | ours: GPT 1,192 e2e | **0.853** | 8.98 | 0.868 |
 
-**SGF reproduces; ASR does not.** Our MLP's SGF lands within ~20% of the paper's in both
-modes (19.6 vs 16.3 frozen; 36.8 vs 30.4 e2e) and reproduces the paper's *direction*
-(frozen replans less than e2e). But our MLP ASR is 0.20–0.50 where the paper reports
-0.85–0.90.
+**SGF reproduces; ASR does not — AT 1e-4. RESOLVED 2026-12-19: it was the learning rate.**
+
+| frozen MLP, this cell | ASR | SGF | PER | job |
+|---|---|---|---|---|
+| **paper GPS** (5 seeds) | **0.85 ± 0.07** | **16.27** | **0.68** | — |
+| **ours, `actor_lr` 1e-3** | **0.836** | **15.41** | **0.674** | 25584076 |
+| ours, 1e-4 (the default) | 0.198 / 0.195 | 19.61 | 0.605 | 24465045 / 25018624 |
+| ours, 1e-5 | 0.191 | 16.82 | 0.646 | 25584077 |
+
+ASR inside the paper's error bar, SGF within 5%, PER within 1% — **all three at once**. The
+1e-4 cell replicates at 0.198/0.195, so the 0.64 spread is the learning rate, not a seed.
+**The paper reproduces.**
+
+**The cost: every run in this repo used 1e-4, both arms, every table.** See §11.10.
 
 The likely cause is hyperparameters, not a structural difference: the paper **grid-searches
 per environment** over `actor_learning_rate` [1e-3, 1e-4, 1e-5], `buffer_size` [10000,
@@ -1486,6 +1496,42 @@ within-arm spread (0.035, 0.050) is as large as the gap; `obstacles_25p` gives +
 Both are under the 0.094 noise floor at 100 pairs (§11.5). **The frozen column is a tie.**
 This is the second time a sub-floor gap in this project read as a result at n=1 — see also
 rule 1 in §2.
+
+### 11.10 Every run in this project used the wrong learning rate (2026-12-19)
+
+§11.8.3 reproduces the paper at `actor_learning_rate` **1e-3**, where the repo default and
+every run ever launched here used **1e-4**. On that cell the difference is **0.64 ASR**.
+
+The paper grid-searches `actor_learning_rate` [1e-3, 1e-4, 1e-5], `buffer_size`
+[10000, 50000], `tau` [0.01, 0.005], `actor_target_network_frequency` [10, 100] and
+`actor_linear_layers` — 48 configurations per environment, best reported. Every one of this
+repo's defaults sits inside that grid (`gps_simplegrid_levels.py:147-230`). We ran one of the
+48 points, for both arms, on every map. It happens to be a bad one on at least one map.
+
+**What this does and does not threaten.**
+
+| claim | exposure |
+|---|---|
+| §11.8.3 / Table 7 — paper reproduction | **resolved**, reproduces at 1e-3 |
+| §11.7 / Table 1 — 500-pair tie | **probably safe**: both arms 0.95–1.00, little headroom for lr. Unverified. |
+| §11.1 / Table 2b — **GPT wins at 100 pairs** | **NOT SAFE.** The margin is carried by `obstacles_25p` (+0.426) and `obstacles_15p` (+0.332) — precisely where a mis-tuned MLP reads as a GPT win. |
+| §11.9 / Table 8 — frozen-decoder band | unverified at 1e-3 |
+| §11.2 — 24x24 solved by decoder size | **safe**: that is a GPT-vs-GPT comparison, same lr both sides |
+
+**The honest framing for a write-up.** The comparison is *internally* fair — both arms got
+1e-4 — but "internally fair at a setting that cripples one arm" is not a fair comparison, and
+a reviewer who knows the paper's grid will ask. The 500-pair tie is defensible as-is because
+saturation leaves little room; the 100-pair win is not, until measured.
+
+**Minimum to make Table 2b publishable: 4 runs** — both arms at 1e-3 on `obstacles_25p` and
+`obstacles_15p` @100. If the MLP jumps and the GPT does not, the 100-pair claim is withdrawn.
+If both jump, it survives. If neither moves, lr sensitivity is specific to the long-horizon
+regime and Table 2b was never at risk.
+
+**Lesson for §2's rules.** Rule 2 says "one variable per run, built on the current best
+config". Nothing in this project ever established that the default config *was* a good config
+— it was inherited and never questioned, across ~100 runs and four months. A single 10-hour
+job at a different learning rate, run at any point, would have caught it.
 
 ### 11.6 Tooling added
 

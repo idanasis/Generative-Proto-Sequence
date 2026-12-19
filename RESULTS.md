@@ -9,6 +9,29 @@ Task: from-scratch end-to-end RL, `--train_decoder_end_to_end
 GPT = minGPT causal decoder (this work). MLP = the paper's decoder, run unmodified from the
 `6f627a2` code drop.
 
+> ## 🛑 READ BEFORE QUOTING ANY MLP NUMBER (2026-12-19)
+>
+> **Every run in this file, both arms, used `actor_learning_rate` 1e-4.** The paper
+> grid-searches it over [1e-3, 1e-4, 1e-5] per environment and reports the best. On the one
+> cell where we have tested it (Table 7: `room_v1` @100, levels 20–30, 1.5M, frozen MLP),
+> 1e-4 scores **0.198** and 1e-3 scores **0.836** — and 1e-3 reproduces the paper's ASR, SGF
+> *and* PER simultaneously. **The learning rate is worth 0.64 on that cell.**
+>
+> The comparison here is internally fair — both arms got 1e-4 — but that is not the same as
+> a fair comparison, and **Table 2b is exposed**: its headline "GPT wins outright at 100
+> pairs" (0.785 vs 0.644) is driven by `obstacles_25p` (+0.426) and `obstacles_15p` (+0.332),
+> the two cells where a mis-tuned MLP would look exactly like a GPT advantage.
+>
+> **Status of each claim:**
+> - Table 7 (paper reproduction) — **resolved, reproduces at 1e-3.**
+> - Table 1 (500 pairs, tie) — **probably safe**; both arms sit near ceiling, little room for
+>   lr to matter. Unverified.
+> - **Table 2b (100 pairs, GPT wins) — NOT SAFE TO PUBLISH** until both arms are re-run at
+>   1e-3 on `obstacles_25p` and `obstacles_15p`.
+> - Table 8 (frozen decoder band) — unverified at 1e-3.
+>
+> `j1` and `j2` now both take an `actor_lr` argument (last positional) so this is testable.
+
 > ## ⚠ THE HEADLINE (2026-11-18)
 >
 > **The GPT decoder was 10.8× oversized, and that single error accounts for every weak
@@ -163,7 +186,7 @@ the MLP). Both arms 1M steps, 100 training pairs.
 | 16x16_obstacles_v1_15p | **0.968** | 0.636 | **5.40** | 19.16 | **3.5×** | **0.696** | 0.561 | 3.03 | 1.22 |
 | 16x16_empty | **0.891** | 0.883 | **5.67** | 8.47 | **1.5×** | **0.780** | 0.762 | 3.05 | 1.78 |
 | 16x16_obstacles_v1_25p | **0.825** | 0.399 | **4.89** | 23.04 | **4.7×** | **0.773** | 0.366 | 3.00 | 1.85 |
-| 16x16_corridors_v1 | 0.720 | **0.794** | **5.01** | 13.34 | **2.7×** | 0.752 | — | 3.01 | 2.06 |
+| 16x16_corridors_v1 | 0.720 | **0.795** | **5.01** | 15.05 | **3.0×** | 0.752 | 0.549 | 3.01 | 1.97 |
 | 16x16_room_v1 | **0.520** | 0.507 | **9.52** | 24.21 | **2.5×** | **0.516** | 0.452 | 3.06 | 1.13 |
 | **mean** | **0.785** | 0.644 | | | | | | | |
 
@@ -173,7 +196,12 @@ the MLP). Both arms 1M steps, 100 training pairs.
 on **decoder generations on every map (1.5–4.7× fewer)**, while emitting **3.00–3.06-action
 plans** against the MLP's 1.13–2.06. Two cells carry it — `obstacles_15p` **+0.332** and
 `obstacles_25p` **+0.426**, the two maps the MLP handles worst. It ties on `room_v1`
-(+0.013) and `16x16_empty` (+0.008), and **trails only on `corridors`** (−0.074).
+(+0.013) and `16x16_empty` (+0.008), and **trails only on `corridors`** (−0.075).
+
+> The `corridors` MLP cell had no surviving log; the 0.794 quoted here until 2026-12-19 came
+> from a run whose output is not in `sbatch/logs/` under any sbatch family. Re-run as job
+> **25584292**: **0.795**, reproducing the lost number to 0.001. The row now carries that
+> run's SGF (15.05) and PER (0.549), which the original never recorded.
 
 Compare Table 2: the same architecture at 26,688 parameters scored **0.487–0.520 on every
 map**, i.e. flat and insensitive to map difficulty. Mean success goes 0.505 → **0.783** from
@@ -397,17 +425,36 @@ TMLR 12/2025 Tables 2, 3 and 10. Ours are n=1; the paper's GPS column is 5 seeds
 | ours — GPT 1,192, frozen | 0.616 | **10.94** | 0.590 |
 | ours — **GPT 1,192, end-to-end** | **0.853** | **8.98** | **0.868** |
 
-**Read: SGF reproduces, ASR does not.** Our MLP's SGF lands within ~20% of the paper's in
-both modes and reproduces its *direction* (frozen replans less than end-to-end: 19.6 vs 36.8,
-against the paper's 16.3 vs 30.4). But our MLP ASR is 0.20–0.50 where the paper reports
-0.85–0.90.
+### RESOLVED (2026-12-19): it was the actor learning rate
 
-The most likely cause is hyperparameters. The paper **grid-searches per environment** over
-`actor_learning_rate` [1e-3, 1e-4, 1e-5], `buffer_size` [10000, 50000], `tau` [0.01, 0.005],
-`actor_target_network_frequency` [10, 100] and `actor_linear_layers`, and reports the best
-(its Tables 21–22). Every run here uses one default configuration. The paper also draws
-exploration sequences from the same 400-sequence PSD pool (its §4.3); whether this repo does
-that is unverified.
+The MLP rows above used `actor_learning_rate` **1e-4**. The paper grid-searches it over
+**[1e-3, 1e-4, 1e-5]** per environment and reports the best. Re-running the frozen MLP cell
+at the other two values:
+
+| frozen MLP, this cell | ASR | SGF | PER | job |
+|---|---|---|---|---|
+| **paper GPS** | **0.85 ± 0.07** | **16.27** | **0.68** | 5 seeds |
+| **ours, `actor_lr` 1e-3** | **0.836** | **15.41** | **0.674** | 25584076 |
+| ours, 1e-4 *(the default, and every other run in this file)* | 0.198 / 0.195 | 19.61 | 0.605 | 24465045 / 25018624 |
+| ours, 1e-5 | 0.191 | 16.82 | 0.646 | 25584077 |
+
+**At 1e-3 all three metrics land on the paper's numbers at once.** ASR is inside its error
+bar, SGF within 5%, PER within 1%. A seed does not do that — the 1e-4 cell itself replicates
+at 0.198/0.195, so the 0.64 spread is the learning rate and nothing else.
+
+**The reproduction succeeds.** The earlier reading — "SGF reproduces, ASR does not, probably
+hyperparameters" — was right about the cause and is now measured rather than conjectured.
+
+⚠️ **But read the warning at the top of this file.** Every number in Tables 1–6 and 8, both
+arms, used 1e-4. This cell shows 1e-4 costing the MLP 0.64 on one map. The exposure is
+Table 2b, whose headline GPT win is driven by the two cells where a mis-tuned MLP would look
+exactly like a GPT advantage. Until both arms are re-run at 1e-3 on those cells, Table 2b's
+margin is not safe to publish.
+
+The paper also draws exploration sequences from the same 400-sequence PSD pool (its §4.3);
+**this repo does too** — `gps_simplegrid_levels.py:1656` builds the pool from
+`generate_valid_sequences()`, whose output is set-identical to the pretraining corpus. That
+is not a source of difference.
 
 **Our Transformer at 1,192 parameters, end-to-end, reaches 0.853 — close to the paper's own
 GPS-E2E figure of 0.90** — while our reproduction of their MLP reaches 0.498. The shortfall
@@ -420,9 +467,11 @@ Its Appendix G compares GPS against GPS-E2E and finds **ASR parity** (`16x16_roo
 requirement". The trade it reports is **PER vs SGF**: pre-training buys lower SGF, end-to-end
 buys higher PER.
 
-Our finding that freezing *costs* 0.24–0.30 ASR **at these levels** therefore conflicts with
-the paper on success while agreeing on the SGF/PER trade. Until the grid search is run, treat
-our ASR gap as a hyperparameter artifact rather than a result.
+Our frozen-vs-e2e figures at 1e-4 showed freezing *costing* 0.24–0.30 ASR, conflicting with
+that parity claim. **That conflict is now explained**: at 1e-4 the frozen MLP is crippled
+(0.198), and at the paper's own best learning rate it reaches 0.836 — parity with the 0.90
+e2e figure, within the spread the paper itself reports. The SGF/PER trade reproduces either
+way.
 
 **But the sign is horizon-dependent — see Table 8.** At levels 1–14 freezing *buys* +0.307
 (GPT) and +0.239 (MLP). The figures above are specific to levels 20–30, which is the range the
