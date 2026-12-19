@@ -130,6 +130,13 @@ newest at the bottom. One line or a few per entry: what, where, why.
     never built a real env). From now on, a submit is preceded by a **smoke run on the
     login node**: same script, 3 pairs, a few steps, output to `/tmp`. It takes seconds and
     covers every env, model and file path the real run uses.
+  - **Smoke run** (`96a1a78`, login node, 3 pairs): **SMOKE OK** for both T6 and T7, 83 s
+    for T6 including setup. The numbers mean nothing on 3 pairs, but one pattern is worth
+    watching: the spec head (`hidden` alone) came out ~30× *worse* than the φ(s₀) baseline,
+    and `hidden+start` came out 0.71×.
+  - **Decision: no render bypass.** A no-op `render()` subclass for speed was written and
+    dropped. Correctness doesn't need it, and the smoke run can't separate setup time from
+    rollout time. Real fits are submitted with `--time=0-06:00:00` instead of 2 h.
   - Third run: pending → `EVIDENCE.md` §12 once in.
 - **Observation encoding (found while fixing):** `encode()` marks three cells: start (red
   tile), goal, and agent. So an observation depends on the episode's start cell, not only on
@@ -148,6 +155,22 @@ newest at the bottom. One line or a few per entry: what, where, why.
       mid-episode, where the start tile stays visible at its own cell. Now the pair is reset
       once and only `agent_xy` changes.
   - First run, jobs 25668212/13: same startup crash as T6 (shared `load_models()`).
+  - **Smoke run exposed a measurement flaw. Fixed before the first real run.** On one goal,
+    the median L2 rises with steps up to about 5–6 (0.165, 0.243, 0.308, 0.352, 0.374) and
+    then **goes flat at about 0.37**. Two consequences:
+    - **The "steps" unit.** The all-pairs median of L2/steps (0.033) is dominated by the
+      many long, flat pairs, so it is ~5× too small. Errors expressed in it are inflated
+      ~5× (0.28 read as "8.5 steps"). Errors are now reported as **multiples of m1**, the
+      1-step median distance (0.28 = 1.7 × m1). `per_step` is still printed, marked as
+      not used.
+    - **Decision: the T7 gate uses the Spearman for pairs ≤ 5 steps, not all pairs.**
+      Deviations the monitor must catch are 1–2 steps, and the long-pair plateau drags the
+      all-pairs number down regardless of how well short distances are ordered (smoke:
+      all-pairs 0.16, ≤5 steps 0.27). Both are printed. The ≤5-step one decides, and the
+      plot title shows both. This overrides the "correlation ≥ ~0.7" wording in
+      `PHASE1_TASKS.md` T7, which doesn't say over which pairs.
+    - New output line: "median L2 grows up to N steps, then flat". The monitor can't tell
+      a deviation of N steps from a larger one, so this caps what the distance can see.
   - Reports Spearman for **all pairs** and for **pairs ≤ 5 steps apart**. The monitor only
     sees small deviations, so the local number matters as much as the global one.
   - Reports the median L2 per BFS step, plus the median L2 at exactly 1 step and at 2 steps.

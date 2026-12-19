@@ -6,19 +6,22 @@ Two questions, on a trained checkpoint (+ its T6 target head):
    and goal fixed and place the agent on every free cell -- all real states of that
    episode (the observation marks the start cell too, so it must stay put) -- embed each with
    ``Actor.embed`` (T5), and compare ||phi(s_i) - phi(s_j)|| with the BFS steps between the
-   two cells (T4). Reports Spearman correlation (all pairs, and pairs <= 5 steps apart --
-   the range the monitor works in), median embedding distance per BFS step, and the median
-   L2 at exactly 1 and 2 steps: the candidate margins m.
+   two cells (T4). Reports Spearman correlation for pairs <= 5 steps apart (the range the
+   monitor works in -- this one decides) and for all pairs, how many steps the median
+   distance keeps growing before it goes flat, and the median L2 at exactly 1 and 2 steps:
+   the candidate margins m.
 2. **Is the target accurate?** On held-out (val-pair) rollouts, ||g_hat - phi(s_end)||,
-   median, and in "steps" = that median / the per-step median from (1).
+   median, and as a multiple of m1 (the 1-step distance). Not the all-pairs per-step
+   median: once the distance goes flat, long pairs drag that ratio down and inflate any
+   error expressed in it (the smoke run read 0.28 as "8.5 steps" when it is ~1.7 x m1).
 
 Writes <out_dir>/pairs.csv, <out_dir>/steps_vs_l2.png and <out_dir>/summary.txt.
 
     python bfs_check.py --run_dir runs/<run> --obstacle_map 16x16_room_v1 <same flags as fit_target_head.py>
 
-Decision rule (PHASE1_TASKS.md T7): Spearman >= ~0.7 -> margin m = the 1-2 step median,
-proceed to T8; clearly lower -> the distance does not count steps, open the
-temporal-distance task (doc 4.3) before T9.
+Decision rule (PHASE1_TASKS.md T7), applied to the <= 5-step Spearman: >= ~0.7 -> margin
+m = the 1-2 step median, proceed to T8; clearly lower -> the distance does not count steps,
+open the temporal-distance task (doc 4.3) before T9.
 """
 
 from __future__ import annotations
@@ -82,7 +85,7 @@ def cell_embeddings(env: SimpleGridEnv, actor, pair, device) -> dict:
     return dict(zip(cells, emb.cpu().numpy()))
 
 
-def plot(steps: np.ndarray, l2: np.ndarray, rho: float, title: str, path: Path) -> None:
+def plot(steps: np.ndarray, l2: np.ndarray, title: str, path: Path) -> None:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -101,7 +104,7 @@ def plot(steps: np.ndarray, l2: np.ndarray, rho: float, title: str, path: Path) 
                 color=ink, va="center", fontsize=9)
     ax.set_xlabel("BFS steps between the two cells", color=ink2)
     ax.set_ylabel("embedding distance ||φ(sᵢ) − φ(sⱼ)||", color=ink2)
-    ax.set_title(f"{title}   Spearman ρ = {rho:.2f}", color=ink, fontsize=11, loc="left")
+    ax.set_title(title, color=ink, fontsize=10, loc="left")
     ax.grid(True, color="#e4e3df", linewidth=0.6)
     ax.set_axisbelow(True)
     for s in ("top", "right"):
@@ -149,12 +152,21 @@ def main() -> None:
     rho_all, rho_local = spearman(steps, l2), spearman(steps[local], l2[local])
     per_step = float(np.median(l2 / steps))
     m1, m2 = float(np.median(l2[steps == 1])), float(np.median(l2[steps == 2]))
+    # Where the distance stops growing: first k whose median is not above k-1's. Past it the
+    # embedding no longer tells 6 steps from 12, so per-step ratios over all pairs are
+    # dominated by that plateau -- errors are therefore converted with m1, not per_step.
+    ks = np.arange(1, int(steps.max()) + 1)
+    medians = np.array([np.median(l2[steps == k]) if np.any(steps == k) else np.nan for k in ks])
+    flat = [k for k in ks[1:] if not medians[k - 1] > medians[k - 2]]
+    grows_until = int(flat[0] - 1) if flat else int(ks[-1])
 
     with open(out_dir / "pairs.csv", "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["goal", "cell_a", "cell_b", "bfs_steps", "emb_l2"])
         w.writerows(rows)
-    plot(steps, l2, rho_all, f"{cfg.obstacle_map}  ({len(goals)} goals, {len(rows):,} pairs)",
+    plot(steps, l2,
+         f"{cfg.obstacle_map}  ({len(goals)} goals, {len(rows):,} pairs)  "
+         f"ρ(≤{cfg.local_max_steps} steps) = {rho_local:.2f}, ρ(all) = {rho_all:.2f}",
          out_dir / "steps_vs_l2.png")
 
     lines = [
@@ -162,11 +174,12 @@ def main() -> None:
         f"map: {cfg.obstacle_map}   goals: {len(goals)}   pairs: {len(rows):,}",
         "",
         "1. Does the embedding count steps?",
+        f"   Spearman, pairs <= {cfg.local_max_steps} steps:     {rho_local:.3f}   <- decides (the monitor's range)",
         f"   Spearman, all pairs:            {rho_all:.3f}",
-        f"   Spearman, pairs <= {cfg.local_max_steps} steps:     {rho_local:.3f}",
-        f"   median L2 per BFS step:         {per_step:.4f}",
-        f"   median L2 at 1 step (m1):       {m1:.4f}",
+        f"   median L2 grows up to:          {grows_until} steps, then flat",
+        f"   median L2 at 1 step (m1):       {m1:.4f}   <- unit for 'steps' below",
         f"   median L2 at 2 steps (m2):      {m2:.4f}",
+        f"   median L2 per BFS step:         {per_step:.4f}   (all pairs; plateau-dominated, not used)",
         "   median L2 by steps: " + ", ".join(
             f"{k}:{np.median(l2[steps == k]):.3f}" for k in range(1, min(int(steps.max()), 12) + 1)),
     ]
@@ -187,15 +200,16 @@ def main() -> None:
             f"2. Is the target accurate?  head: {head_path} (mode {head.mode})",
             f"   held-out plans: {held['counts']}",
             f"   ||g_hat - phi(s_end)||  median {np.median(err):.4f}  "
-            f"= {np.median(err) / per_step:.2f} steps",
+            f"= {np.median(err) / m1:.2f} x m1",
             f"   baseline phi(s0)        median {np.median(base):.4f}  "
-            f"= {np.median(base) / per_step:.2f} steps",
+            f"= {np.median(base) / m1:.2f} x m1",
         ]
     else:
         lines += ["", f"2. skipped: no target head at {head_path} (run fit_target_head.py first)"]
 
-    verdict = "PROCEED to T8" if rho_all >= 0.7 else "LOW -- distance does not count steps; open the temporal-distance task"
-    lines += ["", f"Recommendation: Spearman {rho_all:.2f} -> {verdict}.",
+    verdict = ("PROCEED to T8" if rho_local >= 0.7
+               else "LOW -- distance does not count steps; open the temporal-distance task")
+    lines += ["", f"Recommendation: Spearman(<= {cfg.local_max_steps} steps) {rho_local:.2f} -> {verdict}.",
               f"   candidate margin m: {m1:.4f} (1 step) .. {m2:.4f} (2 steps)"]
     summary = "\n".join(lines)
     print(summary)
