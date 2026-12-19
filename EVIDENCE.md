@@ -12,6 +12,46 @@ with success rate will produce a misleading document.
 **§10 is a refuted fix** for the one failing environment. Read it before proposing anything
 that normalises or rescales the actor's latent `z`.
 
+> ### ⚠ §11 SUPERSEDES MUCH OF THIS FILE (2026-11-18)
+>
+> **The decoder was 10.8× oversized. That one error accounts for every weak result in this
+> file, including the `24x24_empty` failure that §8 and §10 are built around.**
+>
+> | cell | 26,688 | **1,192** | MLP (2,466) |
+> |---|---|---|---|
+> | `24x24_empty` @500 | 0.110 | **1.000** | 0.987 |
+> | `obstacles_15p` @100 | 0.497 | **0.968** | 0.636 |
+> | `obstacles_25p` @100 | 0.487 | **0.825** | 0.399 |
+> | `16x16_empty` @100 | 0.530 | **0.891** | 0.883 |
+>
+> Three findings land after everything in §1–§10 was written, and two of them reverse
+> explicit advice given below:
+>
+> 1. **Decoder size was the dominant lever, downward.** §6's "do not re-open capacity" only
+>    ever considered *larger* decoders (F1/F2 at 152,512 params). **Nobody tried smaller.**
+>    Every accuracy conclusion in §1, §4, §8 and §9 was measured on a decoder 10.8× the
+>    size of the one it was being compared against.
+> 2. **Reconstruction pretraining is done.** §6 calls it "blocked on ~a day's work". It took
+>    8 minutes and it works — 194/256 unique plans and **11 distinct plan lengths**.
+> 3. **`24x24_empty` is solved — §8's diagnosis and §10's whole premise are void.** Nine
+>    runs failed there; all nine held the decoder at ≥3× the MLP's size. The `z`-magnitude
+>    story (§8, §10, Table 6) is impossible: the decoder is **pre-LN with a learned
+>    `z_proj`**, so a uniform rescale of `z` is absorbed by training. The narrow actor `z`
+>    was a symptom of an overfit decoder.
+>
+> Also: the plan-length hypothesis is refuted at 1M on both open maps, and the MLP's
+> single-seed numbers in §8 are not safe — its spread at 100 pairs is **0.094**.
+>
+> **The two headline claims, stated carefully (§11.7):**
+> - **At 500 pairs success is a tie** — GPT 0.978 vs MLP 0.984 over seven maps — **with
+>   1.7–3.5× fewer replanning events and better path optimality on all seven.**
+> - **At 100 pairs the GPT wins outright**, 0.785 vs 0.644 over five maps.
+>
+> Both decoders now reach ~1.0 on `24x24_empty`, so that cell is a **tie, not a win**. An
+> earlier version of §11.2 said it beat the MLP's 0.973; the MLP's second seed is 1.000.
+>
+> Read **§11** before trusting any number in §1, §4, §8, §9 or §10.
+
 Branch: `transformer-integration` (PR #2 against `liadgiladi:main`, draft).
 Task: from-scratch end-to-end RL (`--train_decoder_end_to_end
 --no-initialize_decoder_from_pretrained`) across all 7 maps the repo ships — §8.
@@ -76,6 +116,11 @@ fewer of them. **That is the sequence-level argument, measured.**
 > `24x24_empty`. Quote §8's table rather than this one: the margins here are corridors-sized.
 
 ### 1.3 Multi-environment sweep — complete (2026-11-09)
+
+> **Superseded — §11.** Every GPT number in this sweep used a **26,688**-parameter decoder
+> against an MLP with 2,466. At 1,192 params `24x24_empty` goes **0.110 → 1.000** and the
+> "one complete failure" does not exist. Four of the seven maps have been re-run; §8's table
+> is still the only complete 500-pair sweep, but read it as what an oversized decoder does.
 
 All seven maps, both decoders, 500 pairs, matched 1M budgets. **Near-parity on six maps
 (within 0.04), one complete failure on `24x24_empty`** (0.110 vs 0.973, two seeds). The
@@ -372,7 +417,7 @@ under-powered — D4 tests a 4× weight.
 | `compare_runs.py` | **The reporting tool.** Parses both trees' logs for the full GPS metric set — decoder generations, agent step ratio, valid/unused actions, revisits, timing — and prints them side by side. `--csv` to write. Flags runs that died before their final eval rather than presenting partial numbers as comparable. |
 | `sbatch/g1`–`g2_train_data_*.sbatch` | 300 / 500 training pairs. **The experiment that resolved the whole investigation** — see §1.1. |
 | `sbatch/g3_d8_repeat.sbatch` | Second seed of length 4e-3 — decides whether the reportable figure is 0.726 or ~0.74. |
-| `sbatch/g4_multihead_clipped.sbatch` | Multi-head retry with Q clipping and actor clipping, the guards A1–A3 lacked. |
+| `sbatch/g4_multihead_clipped.sbatch` | Multi-head retry with Q clipping and actor clipping, the guards A1–A3 lacked. **Diverged anyway** — aborted on a non-finite gradient at step 143,000 of 500k. See §6: multi-head is refuted. |
 | `sbatch/h1`/`h2_mlp_*pairs.sbatch` | The MLP at 500 / 300 pairs — the matched-data baseline for g2 / g1. |
 | `sbatch/i1`–`i3_empty_*.sbatch` | `16x16_empty` at 100 pairs. Superseded by the `j`-series at 500; run them only for a paper-protocol comparison. |
 | **`sbatch/j1_gpt_map.sbatch`**, **`j2_mlp_map.sbatch`** | **Parameterised by map** — the multi-environment sweep (§8). `j1 <map> [length_weight] [pairs] [total_steps]`, `j2 <map> [pairs]`; both default to 500 pairs, j1 to 500k steps. `j1 <map> 0` is the no-length-penalty arm; `j1 <map> 0.002 500 1000000` matches the MLP's budget. |
@@ -386,21 +431,41 @@ test evaluations are logging only.
 
 ## 6. Parked, with reasons — do not re-propose without reading these
 
-- **Multi-head (`n_proto_plan_candidates > 1`)** — *untested, not refuted*. The three runs
-  that tried it were diverging from step 60k, so they measured instability. Worth one retry
-  now that `--min_qf_value` exists.
-- **`z` at every position** (instead of prefix-only conditioning) — plausible, but §4 Part A
-  shows the decoder already responds well to `z`. It strengthens something that works.
+- **Multi-head (`n_proto_plan_candidates > 1`)** — **REFUTED, 4 runs for 4 divergences.**
+  A1/A2/A3 peaked ~60k and NaN'd; `g4`, the retry *with* `--min_qf_value` and actor clipping,
+  peaked at 95k and aborted on a non-finite gradient at step **143,000** of 500k. The Q clip
+  does not fix it. And the partial run is not merely unstable, it is worse on every axis —
+  against `d6` on the same map and data: success **0.543 vs 0.709**, decoder generations/ep
+  **17.59 vs 4.50**, plan length **1.53 vs 3.02**, step ratio **0.539 vs 0.81**, global
+  revisits **3.688 vs 0.386**. It destroys exactly the sequence-level behaviour that makes
+  the Transformer worth having. Do not retry without a different stabiliser (double-Q for the
+  maximisation bias in the Bellman `argmax`, §3), and note the score is a best-checkpoint
+  value from a 29%-complete run.
+  *It was proposed as a fix for the plan-repertoire limit — more heads, more distinct plans.
+  It delivers the opposite: shorter plans and 4× more decisions.*
+- **`z` at every position** (instead of prefix-only conditioning) — **the leading untried
+  lever; its parking rationale was wrong.** It was parked because "§4 Part A shows the
+  decoder already responds well to `z`" — but **Part A feeds `z` from a wide random prior,
+  and the operating regime is `std/norm ≈ 0.12`, i.e. nearly constant `z`.** Part A never
+  tested the regime the decoder actually runs in. The measurement that matters: the decoder
+  produces **60–64/256** distinct plans from random `z` but only **15–26/256** from the
+  actor's. §8.6's explanation (a) predicts exactly this — the MLP maps `z` → all 50 logits in
+  one linear layer so a near-identical `z` still perturbs every position, while the
+  Transformer's autoregressive chain washes small differences out against accumulating token
+  history, since `z` enters once as a prefix. Unlike `--decoder_normalize_z` (§10) this adds
+  influence without discarding magnitude, which room's regression showed is state information.
 - **`--include_actor_embedding_in_critic_input`** (direct `dQ/dz`) — needs two fixes first:
   four call sites unpack 5 values from `DenseVAE.forward`, which returns 4; and those calls
   encode sub-sequences with the VAE **encoder**, which gets no gradient in from-scratch E2E
   runs, so the stored `z` would be noise. Also a design risk: with `z` in the critic's
   input, the actor can raise Q by moving `z` without the decoded sequence improving.
-- **Reconstruction pretraining** — **the only substantial lever left.** The decoder has
-  never been shown an action sequence; it has been asked to learn sequence structure from
-  sparse RL reward alone, which is the hardest possible way to train a sequence model and
-  discards the Transformer's actual advantage. Would also train the encoder the item above
-  needs. Blocked on the §4.1–4.3 standalone-loop fixes (~a day's work).
+- **Reconstruction pretraining** — ~~the only substantial lever left~~ **DONE, see §11.3.**
+  It was never blocked on a day's work: `pretrain_decoder.py` + `sbatch/p1_pretrain_decoder.sbatch`
+  run it in **8 minutes on CPU**. Result: train exact 1.000 / val exact 0.750, **194/256**
+  unique plans from random `z` (against the end-to-end decoder's 64/256) and **11 distinct
+  plan lengths** (against a hard constant of 3.000). The stale `__main__` block in
+  `dense_var_auto_encoder_vin_1.py` had rotted against the Transformer refactor, which is
+  probably why this looked expensive.
 - **More knob-turning on length / soft feedback** — finished, and D7/D8 are the proof.
   Stacking soft feedback on the best config gained +0.009; doubling the length weight
   gained +0.017. Both inside the 0.042 noise floor. Do not re-sweep these.
@@ -410,6 +475,27 @@ test evaluations are logging only.
   traded capacity for a speedup that does not exist.)*
 
 ### Next, in order
+
+> **This list is superseded — see §11.** "The baseline comparison is closed" was wrong in
+> both directions: the 100-pair deficit was a decoder-size artifact (§11.1), and the
+> 500-pair "near-parity" cells rest on an MLP column that was `n=1` because `j2` never
+> varied its seed (§11.5). The current order is:
+>
+> 1. **Land the 1,192-param follow-ups** (24241292–95): second seed at 100 pairs, the
+>    500-pair regression check, and transfer to `room_v1` / `obstacles_25p`.
+>    **Done — all five 100-pair cells are n=2 (§11.1), and `24x24_empty` is solved (§11.2).**
+> 2. **Rebuild §8's 500-pair sweep at 1,192 params.** Four of seven maps re-run
+>    (`24x24_empty`, `16x16_empty`, `room_v1`, `obstacles_25p`); `8x8`, `corridors` and
+>    `obstacles_15p` not yet. §8's table remains the only complete 500-pair sweep, and its
+>    GPT column is measured on a 10.8×-oversized decoder.
+> 3. ~~**Run the paper protocol**, both arms pretrained and frozen (§11.3).~~
+>    **Done — §11.8.3 (levels 20–30) and §11.9 (levels 1–14).** The effect reverses sign
+>    between the two horizons, for both decoders alike. Everything in §8 and §11.7 is
+>    therefore **GPS-E2E, not GPS**.
+> 4. **Then the thesis** — state-dependent plan length. §11.3 shows a pretrained decoder
+>    already emits 11 distinct lengths, and §11.9 shows some of that spread **survives RL
+>    training** (3.465 vs the universal 3.000). The mechanism is available *and* reachable;
+>    the frozen-pretrained configuration is where to build it.
 
 **The baseline comparison is closed** (§8): near-parity on six maps at matched budgets, one
 failure, and the length penalty confirmed load-bearing rather than harmful.
@@ -437,8 +523,15 @@ failure, and the length penalty confirmed load-bearing rather than harmful.
 4. **Reconstruction pretraining** — unchanged in priority; addresses sequence *quality*, not
    the length rigidity.
 
-**Do not** re-open capacity, multi-head-for-accuracy, or soft-feedback tuning: all were
+**Do not** re-open ~~capacity~~, multi-head-for-accuracy, or soft-feedback tuning: all were
 aimed at the corridors-only 0.069 gap, which §1.1 shows was data starvation.
+
+> **The capacity exclusion was wrong, and expensively so — see §11.1.** F1/F2 tested
+> `n_layer 3, n_embd 64` (152,512 params) and both NaN'd, so this line generalised "bigger
+> does not help" into "capacity is closed". **Nobody ever tried smaller.** The decoder being
+> replaced has **2,466** parameters; ours had **26,688**, 10.8× larger. Shrinking it to
+> 1,192 is worth **+0.363** on `16x16_empty` @100. Multi-head and soft-feedback remain
+> closed.
 
 ---
 
@@ -530,7 +623,11 @@ An earlier version of this section read those 500k numbers as "the Transformer l
 non-trivial map." That was a truncation artifact. **Always check `best val mean global step`
 against the budget before interpreting a score** (rule 5).
 
-#### 24x24_empty — the one genuine failure
+#### 24x24_empty — ~~the one genuine failure~~ **SOLVED, see §11.2**
+
+> At a 1,192-parameter decoder this map scores **1.000** (MLP 0.973). Everything below
+> diagnosed an overfit decoder's symptoms. The measurements are sound; the conclusions are
+> not.
 
 0.120 and 0.099 across two seeds against the MLP's 0.973, and **not truncation**: the first
 seed peaked at 295k and then declined, so a longer budget will not help. Ruled out —
@@ -538,6 +635,18 @@ seed peaked at 295k and then declined, so a longer budget will not help. Ruled o
 - **not coverage** — the MLP reaches 0.973 at the same 0.8%
 - **not horizon** — `max_level 14` caps every map at 14-step paths
 - **not the length penalty** — the `weight 0` arm scores 0.141, equally bad
+
+> **Budget and data are now ruled out properly, and the numbers above are 500k — see §11.2.**
+> Every GPT run on this map had been 500k while the MLP got 1M. At **1M**: 700 pairs →
+> 0.115, 1,879 pairs → 0.128. The 1,879-pair run is **coverage-matched** to the
+> `16x16_empty` cell that scores 0.994 (3.10% vs 3.05%), so data is eliminated, not merely
+> argued away. The penalty-off arm also re-ran at 1M: **best val 0.19**, confirming "not the
+> length penalty" at a budget that means something.
+>
+> The claim "a longer budget will not help" was correct here but was argued from
+> plateau-then-decline at 500k, which is **not** valid reasoning — a completed 500k run on
+> `room_v1` plateaued the same way at 0.27 while three 1M runs reached 0.97–0.99. Right
+> answer, wrong method.
 
 Something specific to the Transformer breaks on the 484-free-cell map while the MLP is
 unaffected — it is the only cell where the two decoders are genuinely far apart.
@@ -631,6 +740,12 @@ The same four maps at the paper's 100-pair protocol, both arms at 1M steps:
 | 16x16_obstacles_v1_15p | 0.9% | 0.497 | **0.636** | −0.139 |
 | 16x16_room_v1 | 1.2% | 0.515 | 0.507 | +0.008 |
 | 16x16_obstacles_v1_25p | 1.3% | **0.487** | 0.399 | **+0.088** |
+
+> **Both columns of the first row are superseded — see §11.1.** The GPT's 0.520 was a
+> **26,688-parameter** decoder; at 1,192 parameters the same cell scores **0.893**. The
+> MLP's 0.930 is one seed; a second gave **0.836**, so the target is **0.883 ± 0.047**.
+> Matched on decoder size, the GPT is at or above the MLP here. The −0.410 that the rest of
+> this section is built on was a capacity artifact, not a property of the architecture.
 
 **2–2, and the GPT wins on the hardest map while losing badly on the easiest.** But the
 scores are not the finding — the *variances* are:
@@ -853,8 +968,15 @@ python compare_runs.py --csv all_maps.csv sbatch/logs/j1_*.out sbatch/logs/j2_*.
 ## 10. REFUTED — normalising `z` magnitude (`--decoder_normalize_z`)
 
 **Do not re-propose this.** It was derived from a measurement, implemented, tested on four
-maps, and it does not work. The refutation is informative and constrains what a real fix can
-look like — read it before designing one.
+maps, and it does not work.
+
+> **Its whole premise is void — see §11.2.** This section exists to fix `24x24_empty`, which
+> turned out to be an oversized decoder (1,192 params → **1.000**). And the mechanism argued
+> below — that a small `z` is "drowned out" in an unnormalised residual stream — is
+> impossible: the decoder is **pre-LN** with a **learned `z_proj`**, so a uniform rescale of
+> `z` is absorbed by training. That, not "`z` magnitude is state information", is why the
+> flag did nothing on 24x24. Keep this section for the lesson about choosing regression maps
+> with headroom.
 
 The code lives on branch **`normalize-test`** and is deliberately **not** on this branch:
 every number in §1–§9 predates it and none of them depend on it.
@@ -937,3 +1059,485 @@ addresses, and it is now the leading one.
 > **Preliminary:** the table above is validation at 241k–460k steps, read while the four runs
 > were still going (jobs 24060410–13). The direction is unambiguous but the final test
 > numbers are not in yet. Update this section when they land.
+
+---
+
+## 11. Current state (2026-11-18) — read this before §1, §4, §8, §9 or §10
+
+Three findings, two of which reverse advice given above.
+
+### 11.1 Decoder size was the dominant lever — **downward**
+
+`16x16_empty` @100 pairs, 1M steps, decoder shape the only variable:
+
+| n_layer / n_head / n_embd | params | vs MLP (2,466) | test success |
+|---|---|---|---|
+| **1 / 2 / 8** | **1,192** | **0.5×** | **0.893** |
+| 1 / 4 / 16 | 3,920 | 1.6× | 0.647 |
+| 2 / 4 / 16 | 7,200 | 2.9× | 0.670 |
+| 1 / 4 / 32 | 13,984 | 5.7× | 0.552 |
+| 2 / 4 / 32 (historical default) | 26,688 | 10.8× | 0.520 / 0.540 |
+
+Monotone in size. The baseline is replicated (0.520, 0.540) so the trend is not a seed
+artifact. **+0.363 from deleting parameters.**
+
+And the MLP target was never 0.930 — that was one seed. A second gave **0.836**:
+
+| 16x16_empty @100 | success |
+|---|---|
+| GPT, 1,192 params | **0.893** (n=1) |
+| MLP, 2,466 params | **0.883** (0.930 / 0.836) |
+
+**At matched decoder size the Transformer is at or above the MLP in the paper's data
+regime.** Replicated: **0.893 / 0.889**, a spread of 0.004.
+
+#### The full 100-pair picture at 1,192 params (2026-11-17)
+
+All 1M steps, `--train_dataset_size 100`, the paper's protocol. MLP figures from `j2`.
+
+| map | GPT succ | MLP succ | GPT gen/ep | MLP gen/ep | reduction | GPT ratio | MLP ratio | GPT plan len |
+|---|---|---|---|---|---|---|---|---|
+| 16x16_obstacles_v1_15p | **0.968** *(.957/.978)* | 0.636 | **5.40** | 19.16 | **3.5×** | **0.696** | 0.561 | 3.03 |
+| 16x16_empty | **0.891** *(.893/.889)* | 0.883 *(.930/.836)* | **5.67** | 8.47 | **1.5×** | **0.780** | 0.762 | 3.05 |
+| 16x16_obstacles_v1_25p | **0.825** *(.846/.803)* | 0.399 | **4.89** | 23.04 | **4.7×** | **0.773** | 0.366 | 3.00 |
+| 16x16_corridors_v1 | 0.720 *(.744/.696)* | **0.794** | **5.01** | 13.34 | **2.7×** | 0.752 | — | 3.01 |
+| 16x16_room_v1 | **0.520** *(.498/.541)* | 0.507 | **9.52** | 24.21 | **2.5×** | **0.516** | 0.452 | 3.06 |
+| mean | **0.785** | 0.644 | | | | | | |
+
+**Every cell is n=2.** Largest seed spread 0.048, so the +0.332 and +0.426 margins are far
+outside it.
+
+**The Transformer now wins the paper's data regime outright** — +0.149 mean success, fewer
+decoder generations on every map (1.5–4.9×), and a better agent step ratio on every map.
+Plan length stays at ~3.0 throughout, so none of this comes from degenerating into a
+per-step policy. Contrast §8's 100-pair section, which recorded the GPT as flat at ~0.50
+across all four maps and "insensitive to map difficulty" — that was the oversized decoder.
+
+Two cells carry it: **`obstacles_15p` +0.332** and **`obstacles_25p` +0.426**, the two maps
+the MLP handles worst. It ties `room_v1` (+0.013) and `16x16_empty` (+0.008), and **trails
+only on `corridors`** (−0.074).
+
+**`room_v1` is the one map the shrink barely helps** (0.515 → 0.520), and coverage does not
+explain it — 1.2% against `obstacles_25p`'s 1.3%. It still wins the efficiency axes there
+(9.52 vs 24.21 generations/ep). Unexplained; do not paper over it.
+
+`unused actions/seq` is the one consistent cost: 0.46–0.73 against the MLP's 0.17, i.e.
+~20% of emitted actions discarded against ~9%. State it; it is the price of committing to 3
+actions.
+
+#### At 500 pairs the shrink costs nothing
+
+| map @500 | GPT 1,192 | GPT 26,688 | MLP | shrink Δ | GPT gen/ep | GPT ratio |
+|---|---|---|---|---|---|---|
+| **24x24_empty** | **1.000** | 0.110 | 0.973 | **+0.890** | **3.67** | **0.956** |
+| 16x16_obstacles_v1_25p | **0.991** | 0.915 | 0.953 | **+0.076** | 3.74 | 0.882 |
+| 16x16_empty | **1.000** | 0.994 | 1.000 | +0.006 | 3.07 | **0.993** |
+| 16x16_room_v1 | 0.939 | 0.945 | 0.980 | −0.006 | 4.71 | 0.801 |
+
+**No regression anywhere.** The smaller decoder is better at **both** data regimes, so this
+is not a starved-regime-only fix — it is the default to adopt. A 0.993 step ratio on
+`16x16_empty` is near-optimal pathing (26,688 gave 0.946, the MLP 0.889).
+
+`room_v1` and `obstacles_25p` peaked at **980k and 955k**, still climbing at the 1M wall, so
+both are lower bounds.
+
+#### Convergence
+
+GPT best-validation step is **215k–455k**; the MLP's is **965k and still climbing at the
+budget wall**, so its 100-pair numbers are lower bounds. §4 read the Transformer's early
+plateau as a capacity ceiling. With a right-sized decoder the same early stop lands at a
+*better* score in ~4× fewer steps — it was overfitting, not saturating.
+
+Why it was missed: §4 and §6 treated capacity as a *ceiling* and tested only upward (F1/F2,
+152,512 params, both NaN'd). The hypothesis that 26,688 parameters **overfit 100 training
+pairs** was never posed. Rule 6 ("check the data regime before blaming the model") had the
+right instinct and was applied in only one direction.
+
+**Not yet known, all in flight:** whether 1,192 holds at 500 pairs (24241293 — the 7,200
+version gave 0.974 against 0.994, inside noise), and whether it transfers to cluttered maps
+(24241294 room, 24241295 obstacles_25p). Do not adopt it as the default until those land.
+
+### 11.2 `24x24_empty` — **SOLVED.** It was decoder capacity.
+
+**1,192-parameter decoder, 500 pairs, 1M steps: success 1.000, n=2 (1.000 / 1.000)**,
+against 0.110 at 26,688 params. Nothing else changed.
+
+| 24x24_empty @500 | success | gen/ep | step ratio | plan len |
+|---|---|---|---|---|
+| **GPT 1,192** | **1.000** *(n=2)* | **3.59** | **0.963** | 3.00 |
+| GPT 26,688 | 0.110 | 7.16 | 0.640 | 2.99 |
+| MLP 2,466 | 0.987 *(.973/1.000)* | 8.32 | 0.823 | 1.55 |
+
+**+0.890 from deleting parameters.** But note: **the MLP also reaches 1.000 here** once it
+gets a proper non-deterministic second seed, so **success on this cell is a tie.** What is
+not a tie is 3.59 vs 8.32 generations per episode and 0.963 vs 0.823 path optimality.
+
+#### Nine failed runs, and why none of them found it
+
+| varied | result | eliminated |
+|---|---|---|
+| 500 / 700 / 1,879 pairs | 0.110 / 0.115 / 0.128 | coverage (1,879 = 3.10%, matched to `16x16_empty`'s 3.05%) |
+| 500k → 1M | no change | budget |
+| `--sequence_length_weight 0` @1M | best val 0.19 | plan length |
+| `--decoder_normalize_z` | 0.18 | `z` magnitude |
+| 26,688 → 7,200 params | 0.147 | *read as "capacity eliminated" — wrong* |
+| **7,200 → 1,192 params** | **1.000** | **the cause** |
+
+Every one of those held the decoder at ≥3× the MLP's size. **The 7,200 run is the
+instructive mistake**: +0.027 looked like noise and was taken as evidence against capacity,
+when it was a partial move along a curve that only pays off below ~2,000 params.
+`16x16_empty` has the same shape — 13,984 → 0.552, 7,200 → 0.670, 1,192 → 0.893. **A
+two-point capacity sweep cannot rule capacity out.**
+
+#### What §8 and §10 got wrong
+
+§8's diagnosis was right that the actor reaches only 23% of the decoder's plan range on
+24x24 against a working map's 43%. **Every causal story attached to it was wrong:**
+
+- **`z` magnitude** (§8, §10, RESULTS Table 6) — impossible. The decoder is **pre-LN**
+  (`ln_1`/`ln_2` before each branch, `ln_f` before the head) with a **learned `z_proj`**, so
+  a uniform rescale of `z` is absorbed by training. That is why `--decoder_normalize_z`
+  changed nothing on 24x24 while wrecking `room_v1`.
+- **latent resolution** (16-D cannot separate 3.7× more situations) — refuted by the
+  penalty-off run, which put plan length at ~1.0 and still scored 0.19.
+- **plan repertoire as a cause** — the narrow actor `z` was a **symptom of an overfit
+  decoder**, not an independent constraint. It disappears when the decoder is sized right.
+
+The general form of the error: §4 framed the early plateau as a **capacity ceiling** and
+looked upward. It was overfitting, and the fix was in the other direction.
+
+### 11.3 Pretraining works, and it breaks the length constant
+
+`pretrain_decoder.py`, 5,000 epochs, **8 minutes on CPU**, no GPU slot:
+
+```
+train exact 1.000   val exact 0.750   action-only acc 0.967
+unique plans from random z: 194/256      (end-to-end RL decoder: 64/256)
+plan length: 6.68 +/- 2.70, 11 distinct   (end-to-end: exactly 3.000, always)
+```
+
+**Eleven distinct plan lengths.** Four architecture levers (multi-head, `normalize_z`,
+`z_all_positions`, length-weight tuning) failed to make plan length vary at all. A decoder
+fitted to the length-1–10 corpus does it for free. **So the rigidity in §8 is caused by
+end-to-end RL training, not by the Transformer.** That is direct support for the
+adaptive-replanning thesis.
+
+Posterior collapse is real but transient — diversity falls to 7/256 by epoch 20 and recovers
+past 190/256 by epoch 1,000. Do not judge a pretraining run before ~1,500 epochs.
+
+The checkpoint enables a **second, symmetric comparison** nobody has run: both arms with
+`--initialize_decoder_from_pretrained --no-train_decoder_end_to_end`, the paper's actual
+protocol. The MLP's checkpoint has shipped since `6f627a2`; only the GPT was missing one.
+
+### 11.4 Refuted this week
+
+- **Plan length is not why the MLP wins on open maps.** `16x16_empty` @100 with
+  `--sequence_length_weight 0`: **0.246** against 0.520 with it. 24x24 @1M penalty-off: best
+  val 0.19. The penalty is load-bearing on open maps too, and the MLP's ~1-action plans are
+  not the source of its advantage. Predicted 0.7–0.9; got 0.246.
+- **`--decoder_z_all_positions`** (branch `z-every-position`): corridors @500 0.984 vs 0.990
+  (no regression), `room_v1` @100 **0.603 / 0.566** vs 0.515 (+0.070, n=2 — the only
+  replicated positive), `16x16_empty` @100 0.544 vs 0.520 (inside noise). It does not move
+  open maps, which is where the problem is.
+
+### 11.5 Corrections to §2's rules
+
+- **Rule 1's noise floor is map- and regime-dependent, and 100 pairs is far looser than
+  0.042.** The MLP at `16x16_empty` @100 spans **0.930 / 0.836** — a 0.094 spread. At 500
+  pairs the same decoder replicates to ±0.015 (`room_v1` 0.980/0.973, `obstacles_15p`
+  0.987/0.972). **Two seeds per arm are mandatory at 100 pairs; one may do at 500.**
+- **Rule 5 needs a corollary.** "Plateaued then declined at 500k" does **not** license
+  skipping a 1M run: `room_v1` job 23971720 ran to completion at 500k, plateaued, and
+  finished at **0.27**, while three 1M runs on the same config reached 0.97–0.99. Across the
+  log set every completed 1M run on a cluttered map landed in 0.93–0.99 (5/5, spread ≤0.02)
+  and **no** 500k run did. Treat any 500k number as a floor.
+- **`j2` did not vary its seed.** It passes neither `--seed` nor `--no-torch_deterministic`
+  against defaults `seed=123, torch_deterministic=True`, so re-running it reproduced the same
+  run bit-for-bit — which is why the MLP column was n=1 everywhere while `j1` (which
+  hardcodes `--no-torch_deterministic`) showed seed spread. **Fixed:** `j2 <map> [pairs] [1]`,
+  third argument 1 for an independent sample.
+
+### 11.7 The complete 500-pair sweep at 1,192 params (2026-11-24)
+
+All seven maps, **GPT n=2 everywhere**, MLP n=2 on four. Both arms 1M steps. This replaces
+§8's table and RESULTS.md Table 1.
+
+| map | GPT | MLP | Δ | GPT gen/ep | MLP gen/ep | reduction | GPT ratio | MLP ratio |
+|---|---|---|---|---|---|---|---|---|
+| 8x8_empty | 1.000 | 1.000 | 0.000 | **2.15** | 3.92 | 1.8× | **0.985** | 0.934 |
+| 24x24_empty | 1.000 | 0.987 | +0.013 | **3.59** | 8.32 | 2.3× | **0.963** | 0.823 |
+| 16x16_empty | 0.997 | 1.000 | −0.003 | **3.43** | 5.73 | 1.7× | **0.949** | 0.889 |
+| 16x16_corridors_v1 | 0.987 | 0.991 | −0.004 | **3.19** | 8.61 | 2.7× | **0.957** | 0.896 |
+| 16x16_obstacles_v1_15p | 0.985 | 0.980 | +0.005 | **3.93** | 10.66 | 2.7× | **0.857** | 0.825 |
+| 16x16_obstacles_v1_25p | 0.963 | 0.953 | +0.010 | **3.94** | 13.66 | 3.5× | **0.863** | 0.701 |
+| 16x16_room_v1 | 0.916 | 0.977 | **−0.061** | **4.91** | 11.56 | 2.4× | **0.786** | 0.774 |
+| **mean** | **0.978** | **0.984** | −0.006 | | | | | |
+
+**Success is a tie. Replanning is 1.7–3.5× lower on all seven maps and path optimality is
+better on all seven.** Plan length 3.00±0.01 throughout — nothing won by collapsing to
+short plans.
+
+GPT per-seed: 8x8 1.000/1.000, 24x24 1.000/1.000, empty 1.000/0.994, corridors 0.974/0.999,
+obstacles_15p 0.985/0.985, obstacles_25p 0.991/0.935, room 0.939/0.893. **Seed spread
+reaches 0.056** at this decoder size — looser than the oversized decoder's ±0.015 — so
+treat anything under ~0.06 as a tie. That covers every cell except `room_v1`.
+
+**`room_v1` is the only real deficit** (−0.061) and the only map where the smaller decoder
+scored *below* the oversized one (0.916 vs 0.945). Unexplained, at both 100 and 500 pairs.
+
+**The MLP's old numbers were understated.** Both cells that finally received a real second
+seed improved: corridors 0.982 → 0.999, 24x24 0.973 → 1.000. Every other MLP cell in this
+file is still deterministic `seed=123` only and should be read as a lower bound (§11.5).
+
+#### `24x24_empty` at 100 pairs — both arms unstable
+
+| | seed 1 | seed 2 | mean | spread |
+|---|---|---|---|---|
+| GPT 1,192 | 0.581 | 0.967 | 0.774 | **0.386** |
+| MLP 2,466 | 0.924 | 0.731 | 0.828 | **0.193** |
+
+At 0.16% coverage, the lowest in the study, both decoders swing wildly. **Not quotable as a
+point estimate** — four or more seeds per arm would be needed. Only the efficiency columns
+are stable (GPT 6.88–8.22 vs MLP 10.20–13.42 generations/ep).
+
+### 11.8 The paper (TMLR 12/2025) — obtained 2026-11-27
+
+Fried, Giladi & Katz, *Generative Proto-Sequence: Sequence-Level Decision Making for
+Long-Horizon Reinforcement Learning*, TMLR 12/2025.
+OpenReview: https://openreview.net/forum?id=fSG2DRHtOg
+
+It has full quantitative results (Table 2: ASR at 100k/500k/1M/1.5M over **5 seeds**;
+Table 3: convergence step, PER, SGF). The GitHub README has none — do not conclude from the
+repo that no published numbers exist.
+
+#### 11.8.1 Level ranges are PER-MAP. Ours were not.
+
+Paper Table 1. **Every run in this repository used levels 1–14 on every map**, which is the
+paper's task only for 8x8.
+
+| environment | paper `[start–max]` | paper test set | paper test optimal path | ours |
+|---|---|---|---|---|
+| 8x8 | [1–14] | 1000 | 5.31 | **1–14 ✓** |
+| 16x16 empty | **[16–26]** | 1000 | 17.98 | 1–14 ✗ |
+| 16x16_obstacles_15% | **[20–30]** | **210** | 21.31 | 1–14 ✗ |
+| 16x16_obstacles_25% | **[20–30]** | **400** | 21.54 | 1–14 ✗ |
+| 16x16_rooms | **[20–30]** | **585** | 21.02 | 1–14 ✗ |
+| 16x16_corridors | **[10–30]** | **545** | 13.14 | 1–14 ✗ |
+| 24x24 empty | **[20–30]** | 1000 | 23.56 | 1–14 ✗ |
+| 24x24_obstacles_15/25% | **[10–20]** | 1000 | 14.73 / 15.11 | not shipped |
+
+This does **not** invalidate RESULTS.md — both arms always got identical data, so every
+per-map GPT-vs-MLP comparison stands. It means the *task* is not the paper's, so no number
+in §1–§11.7 may be set against a published figure. `j1`/`j2` now take the range as args
+11–12 / 5–6.
+
+**One run already matches**: `16x16_room_v1` at levels 20–30 produced a **586**-pair test set
+against the paper's **585**.
+
+#### 11.8.2 Use the paper's metric names
+
+| paper | this repo |
+|---|---|
+| **ASR** (average success rate) | `success` |
+| **PER** (path efficiency ratio, `l_opt / l_episode`) | `agent step ratio` |
+| **SGF** (sequence generation frequency) | `decoder generations/ep` |
+
+**SGF is the paper's own metric for what §9 calls the headline.** Use ASR/PER/SGF in any
+write-up.
+
+#### 11.8.3 Our one paper-protocol cell against the paper's number
+
+`16x16_rooms`, 100 pairs, 1.5M steps, levels 20–30 — our four runs (n=1 each) against the
+paper's GPS at 1.5M (5 seeds):
+
+| | ASR | SGF | PER |
+|---|---|---|---|
+| **paper GPS** (MLP, frozen pretrained) | **0.85 ± 0.07** | 16.27 | 0.68 |
+| **paper GPS-E2E** (MLP, end-to-end) | **0.90** | 30.37 | 0.70 |
+| ours: MLP frozen | **0.198** | 19.61 | 0.605 |
+| ours: MLP e2e | **0.498** | 36.85 | 0.602 |
+| ours: GPT 1,192 frozen | 0.616 | 10.94 | 0.590 |
+| ours: GPT 1,192 e2e | **0.853** | 8.98 | 0.868 |
+
+**SGF reproduces; ASR does not — AT 1e-4. RESOLVED 2026-12-19: it was the learning rate.**
+
+| frozen MLP, this cell | ASR | SGF | PER | job |
+|---|---|---|---|---|
+| **paper GPS** (5 seeds) | **0.85 ± 0.07** | **16.27** | **0.68** | — |
+| **ours, `actor_lr` 1e-3** | **0.836** | **15.41** | **0.674** | 25584076 |
+| ours, 1e-4 (the default) | 0.198 / 0.195 | 19.61 | 0.605 | 24465045 / 25018624 |
+| ours, 1e-5 | 0.191 | 16.82 | 0.646 | 25584077 |
+
+ASR inside the paper's error bar, SGF within 5%, PER within 1% — **all three at once**. The
+1e-4 cell replicates at 0.198/0.195, so the 0.64 spread is the learning rate, not a seed.
+**The paper reproduces.**
+
+**The cost: every run in this repo used 1e-4, both arms, every table.** See §11.10.
+
+The likely cause is hyperparameters, not a structural difference: the paper **grid-searches
+per environment** over `actor_learning_rate` [1e-3, 1e-4, 1e-5], `buffer_size` [10000,
+50000], `tau` [0.01, 0.005], `actor_target_network_frequency` [10, 100] and
+`actor_linear_layers` ["512,32", "512,128,32"], and reports the best (Tables 21–22). We run
+one default config. The paper also samples exploration sequences **from the same 400-sequence
+PSD pool** (§4.3) — check whether this repo does that before blaming anything else.
+
+Worth noting: **our GPT at 1,192 params end-to-end scores 0.853, close to the paper's own
+GPS-E2E 0.90**, while our reproduction of their MLP reaches 0.498. We are not under-performing
+the paper's method; we are under-performing it *with their decoder*.
+
+#### 11.8.4 Appendix G is our GPS-vs-GPS-E2E experiment, with the opposite ASR result
+
+The paper ran this comparison (Table 10, single seed) and found **ASR parity** — e.g.
+`16x16_rooms` 0.91 vs 0.90, `16x16` 1.00 vs 1.00 — with the trade being **PER vs SGF**:
+pre-training gives lower SGF (more temporal abstraction), end-to-end gives higher PER.
+Its conclusion: "decoder pre-training is not a fundamental requirement."
+
+Our finding that freezing *costs* 0.24–0.30 ASR at these levels therefore **disagrees with
+the paper on success** while **agreeing on the SGF/PER trade**. Given 11.8.3, treat our ASR
+gap as a hyperparameter artifact until the grid search is run. The SGF/PER half is reproduced.
+
+> **Not general — see §11.9.** At levels 1–14 freezing *buys* +0.26 to +0.29 on this map, and
+> on `obstacles_25p` it costs the GPT 0.110 while buying the MLP 0.249. What freezing does
+> depends on where the end-to-end baseline sat, not on the decoder. The −0.24/−0.30 above
+> remains the right pair to set against Appendix G, because levels 20–30 is the range the
+> paper uses for this map.
+
+#### 11.8.5 The pretraining corpus limits are deliberate and documented
+
+Appendix M.1 states the five constraints exactly as `generate_valid_sequences.py` implements
+them: length 1–10, **at most two distinct action types**, **at most one switch**, no opposite
+directions, no loops → **400 unique sequences**. Their PSD trains 20,000 epochs to **0.978
+exact match / 0.99 per-step**.
+
+So the ≤2-action limit is by design, not an oversight. But §5.1 claims GPS still emits novel
+sequences violating those patterns — 11 of 15 sampled, including `[1,2,1,1]` and `[0,0,3,3,0,3]`
+(3 distinct actions, multiple switches). **The frozen decoder is not hard-limited to the
+corpus's structure**, which weakens the "corpus cannot express 3-direction plans" explanation
+in RESULTS.md. Keep the measurement, drop the certainty.
+
+#### 11.8.6 Other facts worth having
+
+- **`max_episode_steps = 75`** and an episode counts as success only under 75 steps
+  (Appendix H) — matches ours.
+- **Empty-sequence penalty −20** and a hard-coded DOWN action (N.3).
+- **Actor `pe_embedding_dim` = 128**, proto-sequence embedding **16-D** — matches ours.
+- **GPS vs GPS-D**: GPS uses Gumbel-Softmax, GPS-D argmax + straight-through. Our
+  `use_gumble_in_decoder` default True → we are **GPS**, not GPS-D. GPS-D consistently has
+  **higher PER, lower SGF** (§4.4.2).
+- **§5.5 actor scaling**: smaller actors beat larger ones on simpler maps, larger win on the
+  hardest — the same capacity story §11.1 found on the *decoder*, independently.
+- **PSD pre-training cost**: 10–15 min on an M1 Max (Appendix F). Ours: 8 min CPU.
+- **Limitations the paper states**: dense obstacles in medium mazes hurt GPS (16x16 25% is
+  its one loss to DQN/TempoRL); not evaluated on large or continuous action spaces.
+
+#### 11.8.7 The thesis direction is the paper's own stated future work
+
+> "we are considering the creation of a **re-planning component**, and mechanisms that will
+> **adapt the maximal length of the generated sequences** based on both available information
+> and local environment complexity" — §6
+
+Also §5.4: "**Confidence-conditioned sequence horizons** could allow the decoder to learn to
+generate shorter sequences when observation uncertainty is high." And §4.4.2 already frames
+GPS as **self-correcting** across decision points (Appendix E: 62.4–99.6% immediate
+correction). Adaptive replanning is the paper's named next step, and §11.3's finding that a
+pretrained decoder emits 11 distinct plan lengths while end-to-end training pins it to 3.000
+is direct evidence for it.
+
+### 11.9 A frozen pretrained decoder compresses success into a band (2026-12-15)
+
+Supersedes the 2026-12-01 version of this section, which read the `room_v1` cell alone as
+"the freeze effect flips sign with horizon". A second seed and a second map killed that.
+
+All cells **100 pairs, levels 1–14, 1M steps** unless marked; levels 20–30 is §11.8.3 at 1.5M.
+
+| map | decoder | frozen | e2e | Δ freeze |
+|---|---|---|---|---|
+| `room_v1` | GPT 1,192 | **0.810** (.827/.792) | 0.520 (.498/.541) | **+0.290** |
+| `room_v1` | MLP 2,466 | **0.771** (.746/.796) | 0.507 | **+0.264** |
+| `obstacles_25p` | GPT 1,192 | 0.715 | **0.825** | **−0.110** |
+| `obstacles_25p` | MLP 2,466 | **0.648** | 0.399 | **+0.249** |
+| `room_v1` L20–30 | GPT 1,192 | 0.616 | 0.853 | −0.237 |
+| `room_v1` L20–30 | MLP 2,466 | 0.198 | 0.498 | −0.300 |
+
+Jobs 24545029/31, 24659562/63/64/65. **The direction is not a property of the decoder or the
+horizon — it is a property of where the end-to-end baseline sat.** Every frozen cell at levels
+1–14 lands in **0.648–0.827** regardless of arm or map; the matching e2e cells span
+**0.399–0.825**. Freezing lifts what was below that band and caps what was above it. The one
+cell where freezing hurts at 1–14 is the only one whose e2e baseline (0.825) was already
+inside the band's top.
+
+At levels 20–30 the band sits at 0.198–0.616 and so costs both arms. **Horizon sets the
+band's height, not the sign.**
+
+**Mechanism.** The corpus (`generate_valid_sequences.py`, `transitions_left=1`) is 400
+straight-line-or-single-L-turn sequences; §11.8.5 confirms the paper's Appendix M.1 specifies
+exactly this. A frozen decoder emits only what that taught it, giving both a floor (a
+competent prior, worth more than 100 pairs of RL signal from scratch) and a ceiling (no
+map-specific adaptation). Band height should then track how much of a typical optimal path a
+one-turn plan covers — high at 1–14 steps, low at 20–30. **Test: `transitions_left=2`
+(400 → 2,320 sequences) should raise the ceiling, most visibly at 20–30 and on
+`obstacles_25p`.** Pretraining is 8 min CPU; the RL runs are the cost.
+
+**Plan length, 4/4.** Every GPT run with a pretrained decoder breaks the 3.000 constant:
+3.465 / 3.455 (`room_v1`), 3.353 (`obstacles_25p`), plus the levels-20–30 figures in §11.3.
+Every from-scratch GPT run sits at 3.000 ± 0.01, including the matching `room_v1` e2e run at
+3.027. Four architecture levers (§11.4) failed to move it at all. **This is the configuration
+the replanning thesis should build on** — the only one where the quantity to be made
+state-dependent is not pinned before work starts.
+
+**SGF survives freezing, smaller.** GPT vs MLP generations/episode: 7.34 vs 10.36 and 7.91 vs
+11.30 (`room_v1`), 7.83 vs 11.96 (`obstacles_25p`) = **1.41–1.53×**, against 1.7–3.5×
+end-to-end (§11.7). Consistent with Appendix G: pre-training itself lowers SGF, so less
+headroom is left for the architecture.
+
+**WITHDRAWN.** The 2026-12-01 version claimed the GPT beat the MLP in the frozen column
+(0.827 vs 0.746). With the second seed in, `room_v1` is **0.810 vs 0.771 = +0.039** and
+within-arm spread (0.035, 0.050) is as large as the gap; `obstacles_25p` gives +0.067 at n=1.
+Both are under the 0.094 noise floor at 100 pairs (§11.5). **The frozen column is a tie.**
+This is the second time a sub-floor gap in this project read as a result at n=1 — see also
+rule 1 in §2.
+
+### 11.10 Every run in this project used the wrong learning rate (2026-12-19)
+
+§11.8.3 reproduces the paper at `actor_learning_rate` **1e-3**, where the repo default and
+every run ever launched here used **1e-4**. On that cell the difference is **0.64 ASR**.
+
+The paper grid-searches `actor_learning_rate` [1e-3, 1e-4, 1e-5], `buffer_size`
+[10000, 50000], `tau` [0.01, 0.005], `actor_target_network_frequency` [10, 100] and
+`actor_linear_layers` — 48 configurations per environment, best reported. Every one of this
+repo's defaults sits inside that grid (`gps_simplegrid_levels.py:147-230`). We ran one of the
+48 points, for both arms, on every map. It happens to be a bad one on at least one map.
+
+**What this does and does not threaten.**
+
+| claim | exposure |
+|---|---|
+| §11.8.3 / Table 7 — paper reproduction | **resolved**, reproduces at 1e-3 |
+| §11.7 / Table 1 — 500-pair tie | **probably safe**: both arms 0.95–1.00, little headroom for lr. Unverified. |
+| §11.1 / Table 2b — **GPT wins at 100 pairs** | **NOT SAFE.** The margin is carried by `obstacles_25p` (+0.426) and `obstacles_15p` (+0.332) — precisely where a mis-tuned MLP reads as a GPT win. |
+| §11.9 / Table 8 — frozen-decoder band | unverified at 1e-3 |
+| §11.2 — 24x24 solved by decoder size | **safe**: that is a GPT-vs-GPT comparison, same lr both sides |
+
+**The honest framing for a write-up.** The comparison is *internally* fair — both arms got
+1e-4 — but "internally fair at a setting that cripples one arm" is not a fair comparison, and
+a reviewer who knows the paper's grid will ask. The 500-pair tie is defensible as-is because
+saturation leaves little room; the 100-pair win is not, until measured.
+
+**Minimum to make Table 2b publishable: 4 runs** — both arms at 1e-3 on `obstacles_25p` and
+`obstacles_15p` @100. If the MLP jumps and the GPT does not, the 100-pair claim is withdrawn.
+If both jump, it survives. If neither moves, lr sensitivity is specific to the long-horizon
+regime and Table 2b was never at risk.
+
+**Lesson for §2's rules.** Rule 2 says "one variable per run, built on the current best
+config". Nothing in this project ever established that the default config *was* a good config
+— it was inherited and never questioned, across ~100 runs and four months. A single 10-hour
+job at a different learning rate, run at any point, would have caught it.
+
+### 11.6 Tooling added
+
+| script | answers |
+|---|---|
+| `pretrain_decoder.py` | offline VAE pretraining; reports reconstruction, plan diversity and the **plan-length distribution** |
+| `sbatch/p1_pretrain_decoder.sbatch` | the above as a CPU job — no GPU slot. Note the name collides with `p1_full_1m.sbatch` |
+| `j1 <map> [weight] [pairs] [steps] [z_all] [n_layer] [n_head] [n_embd]` | args 6–8 are new; defaults 2/4/32 reproduce every prior run |
+| `j2 <map> [pairs] [nondeterministic]` | arg 3 is new; **1 is required for a real second seed** |
