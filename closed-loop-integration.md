@@ -110,16 +110,31 @@ newest at the bottom. One line or a few per entry: what, where, why.
 - The dev runs loaded the plain `gptVAE_l1_h2_e8_..._seed42.pt` (from the `=== J1` header
   of job 24545029), not `.best.pt` or `.mid.pt`.
 - Fits: jobs 25668189 (`room_v1`) and 25668190 (`obstacles_25p`), CPU.
-  - *Result:* pending → `EVIDENCE.md` §12 once in.
+  - *Result:* **both crashed at startup**, before collecting anything:
+    `AttributeError: 'SimpleGridEnv' object has no attribute 'start_xy'`. `load_models()`
+    called `encode()` on a fresh env to read the observation shape, and `start_xy` only
+    exists after `reset()`.
+  - **Fix:** the probe env is reset with the first train pair before `encode()`. A new
+    helper, `pair_options(pair)`, builds the reset options and is used everywhere
+    `fit_target_head.py` and `bfs_check.py` reset an env.
+  - Rerun: pending → `EVIDENCE.md` §12 once in.
+- **Observation encoding (found while fixing):** `encode()` marks three cells: start (red
+  tile), goal, and agent. So an observation depends on the episode's start cell, not only on
+  the agent and goal. This matters for anything that builds observations by hand (T7).
 
 ## T7: BFS check
 
 - `fit_target_head.py`: model and split loading moved into `load_models()`, so T7 reuses
   it unchanged. Behaviour is identical.
 - `bfs_check.py` (repo root, same flags as `fit_target_head.py`):
-  - **"Real states" = same goal, agent placed on every free cell.** One `Actor.embed` batch
-    per goal, then every pair of cells is compared with the T4 BFS steps. There are 10
-    goals, taken from the val pairs.
+  - **"Real states" = one real val pair (start and goal fixed), agent moved to every free
+    cell.** One `Actor.embed` batch per pair, then every pair of cells is compared with the
+    T4 BFS steps. 10 pairs, one per distinct goal.
+    - **Fixed before the first run:** the first version reset with `start_loc = c` for each
+      cell, so the start marker always sat under the agent. That state never occurs
+      mid-episode, where the start tile stays visible at its own cell. Now the pair is reset
+      once and only `agent_xy` changes.
+  - First run, jobs 25668212/13: same startup crash as T6 (shared `load_models()`).
   - Reports Spearman for **all pairs** and for **pairs ≤ 5 steps apart**. The monitor only
     sees small deviations, so the local number matters as much as the global one.
   - Reports the median L2 per BFS step, plus the median L2 at exactly 1 step and at 2 steps.

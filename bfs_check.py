@@ -2,8 +2,9 @@
 
 Two questions, on a trained checkpoint (+ its T6 target head):
 
-1. **Does the embedding count steps?** For a set of goals, place the agent on every free
-   cell (goal fixed, so these are all real states of that episode), embed each with
+1. **Does the embedding count steps?** For a set of val pairs (one per goal), keep start
+   and goal fixed and place the agent on every free cell -- all real states of that
+   episode (the observation marks the start cell too, so it must stay put) -- embed each with
    ``Actor.embed`` (T5), and compare ||phi(s_i) - phi(s_j)|| with the BFS steps between the
    two cells (T4). Reports Spearman correlation (all pairs, and pairs <= 5 steps apart --
    the range the monitor works in), median embedding distance per BFS step, and the median
@@ -31,7 +32,7 @@ import numpy as np
 import torch
 import tyro
 
-from fit_target_head import FitConfig, collect, load_models, to_obs
+from fit_target_head import FitConfig, collect, load_models, pair_options, to_obs
 from generative.replanning.grid_bfs import all_pairs_steps
 from generative.replanning.target_head import load_target_head, plan_hidden
 from gym_simplegrid.envs.simple_grid_levels import SimpleGridEnv
@@ -64,12 +65,18 @@ def spearman(a: np.ndarray, b: np.ndarray) -> float:
 
 
 @torch.no_grad()
-def cell_embeddings(env: SimpleGridEnv, actor, goal, device) -> dict:
-    """phi(agent on cell c, goal fixed) for every free cell c != goal."""
+def cell_embeddings(env: SimpleGridEnv, actor, pair, device) -> dict:
+    """phi(agent on cell c) for every free cell c != goal, within one real episode.
+
+    The observation also marks the episode's start cell, so start AND goal stay fixed (from
+    a real val pair) and only the agent moves -- exactly the states that episode can be in.
+    """
+    env.reset(options=pair_options(pair))
+    goal = env.goal_xy
     cells = [(int(r), int(c)) for r, c in zip(*np.nonzero(env.obstacles == 0)) if (r, c) != goal]
     obs = []
     for c in cells:
-        env.reset(options={"start_loc": c, "goal_loc": goal, "level": 1})
+        env.agent_xy = c
         obs.append(to_obs(env))
     emb = actor.embed(torch.tensor(np.stack(obs), dtype=torch.float32, device=device))
     return dict(zip(cells, emb.cpu().numpy()))
@@ -118,12 +125,16 @@ def main() -> None:
     steps_table = all_pairs_steps(env.obstacles)
 
     # ---- 1. does the embedding count steps? ----
-    goals = sorted({(int(g[0]), int(g[1])) for _, g, _ in val_pairs})
+    # One val pair per distinct goal, n_goals of them.
+    by_goal = {}
+    for pair in val_pairs:
+        by_goal.setdefault((int(pair[1][0]), int(pair[1][1])), pair)
+    goals = sorted(by_goal)
     random.Random(cfg.seed).shuffle(goals)
     goals = goals[: cfg.n_goals]
     rows = []
     for goal in goals:
-        emb = cell_embeddings(env, actor, goal, device)
+        emb = cell_embeddings(env, actor, by_goal[goal], device)
         cells = list(emb)
         for i in range(len(cells)):
             for j in range(i + 1, len(cells)):

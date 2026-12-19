@@ -63,6 +63,13 @@ def to_obs(env: SimpleGridEnv) -> np.ndarray:
     return env.encode().transpose(2, 0, 1)  # (H, W, 3) -> (3, H, W), as VecTransposeImage
 
 
+def pair_options(pair) -> dict:
+    """reset() options for a dataset entry (start, goal, level)."""
+    start, goal, level = pair
+    return {"start_loc": tuple(int(v) for v in start),
+            "goal_loc": tuple(int(v) for v in goal), "level": int(level)}
+
+
 @torch.no_grad()
 def collect(cfg: FitConfig, pairs, actor: Actor, decoder, device) -> dict:
     """Open-loop rollouts. Returns tensors for complete plans plus counts."""
@@ -71,11 +78,9 @@ def collect(cfg: FitConfig, pairs, actor: Actor, decoder, device) -> dict:
                         max_steps=cfg.max_episode_steps)
     obs0_l, obs_end_l, z_l, plans = [], [], [], []
     n_plans = n_cut = n_empty = 0
-    for p_i, (start, goal, level) in enumerate(pairs):
+    for p_i, pair in enumerate(pairs):
         for r in range(cfg.rollouts_per_pair):
-            env.reset(seed=cfg.seed + 1000 * p_i + r,
-                      options={"start_loc": tuple(int(v) for v in start),
-                               "goal_loc": tuple(int(v) for v in goal), "level": int(level)})
+            env.reset(seed=cfg.seed + 1000 * p_i + r, options=pair_options(pair))
             steps, done = 0, False
             while not done and steps < cfg.max_episode_steps:
                 obs0 = to_obs(env)
@@ -143,6 +148,7 @@ def load_models(cfg: Config, run_dir: Path):
                                                  start_level=cfg.start_level)
 
     probe = SimpleGridEnv(obstacle_map=cfg.obstacle_map, max_level=cfg.max_level)
+    probe.reset(options=pair_options(train_pairs[0]))  # encode() needs start/goal set
     obs_shape = to_obs(probe).shape
     actor = Actor(n_input_channels=obs_shape[0], n_output_channels=cfg.actor_n_output_channels,
                   observation_shape=obs_shape[1:], noise=None,
