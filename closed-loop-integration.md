@@ -106,5 +106,29 @@ newest at the bottom. One line or a few per entry: what, where, why.
 - Check: `checks/check_t6_target_head.py`, plumbing only, random weights. It covers: the
   default return values unchanged, `head(hidden) == logits`, padded batch == one-by-one,
   index = L, param count, and residual mode == baseline at init.
-  - *Result:* pending (run on the cluster).
-- Fit results: pending → `EVIDENCE.md` §12 once in.
+  - *Result:* **12/12 PASS** on the cluster (`5658931`).
+- The dev runs loaded the plain `gptVAE_l1_h2_e8_..._seed42.pt` (from the `=== J1` header
+  of job 24545029), not `.best.pt` or `.mid.pt`.
+- Fits: jobs 25668189 (`room_v1`) and 25668190 (`obstacles_25p`), CPU.
+  - *Result:* pending → `EVIDENCE.md` §12 once in.
+
+## T7: BFS check
+
+- `fit_target_head.py`: model and split loading moved into `load_models()`, so T7 reuses
+  it unchanged. Behaviour is identical.
+- `bfs_check.py` (repo root, same flags as `fit_target_head.py`):
+  - **"Real states" = same goal, agent placed on every free cell.** One `Actor.embed` batch
+    per goal, then every pair of cells is compared with the T4 BFS steps. There are 10
+    goals, taken from the val pairs.
+  - Reports Spearman for **all pairs** and for **pairs ≤ 5 steps apart**. The monitor only
+    sees small deviations, so the local number matters as much as the global one.
+  - Reports the median L2 per BFS step, plus the median L2 at exactly 1 step and at 2 steps.
+    Those two are the margin candidates m.
+  - Part 2 loads `<run_dir>/target_head.pt` and reports ‖ĝ − φ(s_end)‖ on held-out
+    rollouts, as a median and in steps (median / per-step median), next to the φ(s₀)
+    baseline.
+  - Spearman uses a numpy average-rank implementation, so scipy isn't needed. Sanity check:
+    ρ = 1.0 for a monotone pair and −1.0 for a reversed one.
+  - Output in `<run_dir>/bfs_check/`: `pairs.csv`, `steps_vs_l2.png` (one series:
+    jittered pairs plus a median line), and `summary.txt` with the recommendation line.
+  - *Result:* pending.

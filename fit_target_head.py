@@ -127,12 +127,14 @@ def errors(pred: torch.Tensor, target: torch.Tensor) -> dict:
             "mean_l2": float(d.mean())}
 
 
-def main() -> None:
-    cfg = tyro.cli(FitConfig)
-    run_dir = Path(cfg.run_dir)
+def load_models(cfg: Config, run_dir: Path):
+    """Trained actor + frozen decoder for ``run_dir``, plus the run's seed-matched split.
+
+    Returns (actor, decoder ActionGen, gpt, decoder_src, train_pairs, val_pairs, device).
+    Shared with bfs_check.py (T7).
+    """
     if not (run_dir / "actor").is_file():
         raise SystemExit(f"missing {run_dir / 'actor'}")
-    t_start = time.time()
     device = get_device(cfg)
     gps.run_name = run_dir.name
 
@@ -171,6 +173,14 @@ def main() -> None:
         p.requires_grad_(False)
     gpt = decoder.model.decoder
     print(f"actor: {run_dir / 'actor'}\ndecoder: {decoder_src}")
+    return actor, decoder, gpt, decoder_src, train_pairs, val_pairs, device
+
+
+def main() -> None:
+    cfg = tyro.cli(FitConfig)
+    run_dir = Path(cfg.run_dir)
+    t_start = time.time()
+    actor, decoder, gpt, decoder_src, train_pairs, val_pairs, device = load_models(cfg, run_dir)
 
     fit_raw = collect(cfg, train_pairs, actor, decoder, device)
     held_raw = collect(cfg, val_pairs, actor, decoder, device)

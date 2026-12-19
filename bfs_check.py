@@ -1,0 +1,196 @@
+"""BFS check (Phase 1, T7): does embedding distance count grid steps?
+
+Two questions, on a trained checkpoint (+ its T6 target head):
+
+1. **Does the embedding count steps?** For a set of goals, place the agent on every free
+   cell (goal fixed, so these are all real states of that episode), embed each with
+   ``Actor.embed`` (T5), and compare ||phi(s_i) - phi(s_j)|| with the BFS steps between the
+   two cells (T4). Reports Spearman correlation (all pairs, and pairs <= 5 steps apart --
+   the range the monitor works in), median embedding distance per BFS step, and the median
+   L2 at exactly 1 and 2 steps: the candidate margins m.
+2. **Is the target accurate?** On held-out (val-pair) rollouts, ||g_hat - phi(s_end)||,
+   median, and in "steps" = that median / the per-step median from (1).
+
+Writes <out_dir>/pairs.csv, <out_dir>/steps_vs_l2.png and <out_dir>/summary.txt.
+
+    python bfs_check.py --run_dir runs/<run> --obstacle_map 16x16_room_v1 <same flags as fit_target_head.py>
+
+Decision rule (PHASE1_TASKS.md T7): Spearman >= ~0.7 -> margin m = the 1-2 step median,
+proceed to T8; clearly lower -> the distance does not count steps, open the
+temporal-distance task (doc 4.3) before T9.
+"""
+
+from __future__ import annotations
+
+import csv
+import random
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import torch
+import tyro
+
+from fit_target_head import FitConfig, collect, load_models, to_obs
+from generative.replanning.grid_bfs import all_pairs_steps
+from generative.replanning.target_head import load_target_head, plan_hidden
+from gym_simplegrid.envs.simple_grid_levels import SimpleGridEnv
+
+
+@dataclass
+class BfsCheckConfig(FitConfig):
+    n_goals: int = 10
+    """goals to place the agent around (taken from the val pairs)"""
+    local_max_steps: int = 5
+    """'local' Spearman uses pairs at most this many steps apart"""
+    target_head_path: str = ""
+    """default <run_dir>/target_head.pt; skip part 2 if missing"""
+    out_dir: str = ""
+    """default <run_dir>/bfs_check"""
+
+
+def ranks(x: np.ndarray) -> np.ndarray:
+    """Average ranks (ties share the mean rank), as Spearman needs."""
+    order = np.argsort(x, kind="mergesort")
+    r = np.empty(len(x), dtype=float)
+    r[order] = np.arange(len(x), dtype=float)
+    _, inv, counts = np.unique(x, return_inverse=True, return_counts=True)
+    sums = np.bincount(inv, weights=r)
+    return (sums / counts)[inv]
+
+
+def spearman(a: np.ndarray, b: np.ndarray) -> float:
+    return float(np.corrcoef(ranks(a), ranks(b))[0, 1])
+
+
+@torch.no_grad()
+def cell_embeddings(env: SimpleGridEnv, actor, goal, device) -> dict:
+    """phi(agent on cell c, goal fixed) for every free cell c != goal."""
+    cells = [(int(r), int(c)) for r, c in zip(*np.nonzero(env.obstacles == 0)) if (r, c) != goal]
+    obs = []
+    for c in cells:
+        env.reset(options={"start_loc": c, "goal_loc": goal, "level": 1})
+        obs.append(to_obs(env))
+    emb = actor.embed(torch.tensor(np.stack(obs), dtype=torch.float32, device=device))
+    return dict(zip(cells, emb.cpu().numpy()))
+
+
+def plot(steps: np.ndarray, l2: np.ndarray, rho: float, title: str, path: Path) -> None:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    surface, ink, ink2, series = "#fcfcfb", "#0b0b0b", "#52514e", "#2a78d6"
+    fig, ax = plt.subplots(figsize=(7, 4.5), dpi=130, facecolor=surface)
+    ax.set_facecolor(surface)
+    rng = np.random.default_rng(0)
+    keep = rng.choice(len(steps), size=min(len(steps), 20000), replace=False)
+    ax.scatter(steps[keep] + rng.uniform(-0.25, 0.25, len(keep)), l2[keep],
+               s=8, color=series, alpha=0.15, linewidths=0)
+    ks = np.unique(steps)
+    med = [np.median(l2[steps == k]) for k in ks]
+    ax.plot(ks, med, color=ink, linewidth=2)
+    ax.annotate("median", (ks[-1], med[-1]), xytext=(6, 0), textcoords="offset points",
+                color=ink, va="center", fontsize=9)
+    ax.set_xlabel("BFS steps between the two cells", color=ink2)
+    ax.set_ylabel("embedding distance ||φ(sᵢ) − φ(sⱼ)||", color=ink2)
+    ax.set_title(f"{title}   Spearman ρ = {rho:.2f}", color=ink, fontsize=11, loc="left")
+    ax.grid(True, color="#e4e3df", linewidth=0.6)
+    ax.set_axisbelow(True)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    for s in ("left", "bottom"):
+        ax.spines[s].set_color("#c9c8c2")
+    ax.tick_params(colors=ink2, labelsize=9)
+    fig.tight_layout()
+    fig.savefig(path, facecolor=surface)
+    plt.close(fig)
+
+
+def main() -> None:
+    cfg = tyro.cli(BfsCheckConfig)
+    run_dir = Path(cfg.run_dir)
+    out_dir = Path(cfg.out_dir) if cfg.out_dir else run_dir / "bfs_check"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    actor, decoder, gpt, _, _, val_pairs, device = load_models(cfg, run_dir)
+
+    env = SimpleGridEnv(obstacle_map=cfg.obstacle_map, max_level=cfg.max_level)
+    steps_table = all_pairs_steps(env.obstacles)
+
+    # ---- 1. does the embedding count steps? ----
+    goals = sorted({(int(g[0]), int(g[1])) for _, g, _ in val_pairs})
+    random.Random(cfg.seed).shuffle(goals)
+    goals = goals[: cfg.n_goals]
+    rows = []
+    for goal in goals:
+        emb = cell_embeddings(env, actor, goal, device)
+        cells = list(emb)
+        for i in range(len(cells)):
+            for j in range(i + 1, len(cells)):
+                k = steps_table.get((cells[i], cells[j]))
+                if k is None:
+                    continue
+                rows.append((goal, cells[i], cells[j], k,
+                             float(np.linalg.norm(emb[cells[i]] - emb[cells[j]]))))
+    steps = np.array([r[3] for r in rows])
+    l2 = np.array([r[4] for r in rows])
+    local = steps <= cfg.local_max_steps
+    rho_all, rho_local = spearman(steps, l2), spearman(steps[local], l2[local])
+    per_step = float(np.median(l2 / steps))
+    m1, m2 = float(np.median(l2[steps == 1])), float(np.median(l2[steps == 2]))
+
+    with open(out_dir / "pairs.csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["goal", "cell_a", "cell_b", "bfs_steps", "emb_l2"])
+        w.writerows(rows)
+    plot(steps, l2, rho_all, f"{cfg.obstacle_map}  ({len(goals)} goals, {len(rows):,} pairs)",
+         out_dir / "steps_vs_l2.png")
+
+    lines = [
+        f"run: {run_dir}",
+        f"map: {cfg.obstacle_map}   goals: {len(goals)}   pairs: {len(rows):,}",
+        "",
+        "1. Does the embedding count steps?",
+        f"   Spearman, all pairs:            {rho_all:.3f}",
+        f"   Spearman, pairs <= {cfg.local_max_steps} steps:     {rho_local:.3f}",
+        f"   median L2 per BFS step:         {per_step:.4f}",
+        f"   median L2 at 1 step (m1):       {m1:.4f}",
+        f"   median L2 at 2 steps (m2):      {m2:.4f}",
+        "   median L2 by steps: " + ", ".join(
+            f"{k}:{np.median(l2[steps == k]):.3f}" for k in range(1, min(int(steps.max()), 12) + 1)),
+    ]
+
+    # ---- 2. is the target accurate? ----
+    head_path = Path(cfg.target_head_path) if cfg.target_head_path else run_dir / "target_head.pt"
+    if head_path.is_file():
+        head, meta = load_target_head(str(head_path), map_location=device)
+        head.to(device)
+        held = collect(cfg, val_pairs, actor, decoder, device)
+        with torch.no_grad():
+            h = plan_hidden(gpt, held["z"], held["plans"])
+            e0, e_end = actor.embed(held["obs0"]), actor.embed(held["obs_end"])
+            err = (head(h, e0) - e_end).norm(dim=-1).cpu().numpy()
+            base = (e0 - e_end).norm(dim=-1).cpu().numpy()
+        lines += [
+            "",
+            f"2. Is the target accurate?  head: {head_path} (mode {head.mode})",
+            f"   held-out plans: {held['counts']}",
+            f"   ||g_hat - phi(s_end)||  median {np.median(err):.4f}  "
+            f"= {np.median(err) / per_step:.2f} steps",
+            f"   baseline phi(s0)        median {np.median(base):.4f}  "
+            f"= {np.median(base) / per_step:.2f} steps",
+        ]
+    else:
+        lines += ["", f"2. skipped: no target head at {head_path} (run fit_target_head.py first)"]
+
+    verdict = "PROCEED to T8" if rho_all >= 0.7 else "LOW -- distance does not count steps; open the temporal-distance task"
+    lines += ["", f"Recommendation: Spearman {rho_all:.2f} -> {verdict}.",
+              f"   candidate margin m: {m1:.4f} (1 step) .. {m2:.4f} (2 steps)"]
+    summary = "\n".join(lines)
+    print(summary)
+    (out_dir / "summary.txt").write_text(summary + "\n")
+    print(f"\nwrote {out_dir}/pairs.csv, steps_vs_l2.png, summary.txt")
+
+
+if __name__ == "__main__":
+    main()

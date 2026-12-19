@@ -49,8 +49,8 @@ added and decided along the way is logged in
 | Setup: flag-off reference run | running | CPU jobs 25667923 / 25667924 (identical, to confirm it repeats) |
 | T5 `Actor.embed()` | **done** | `checks/check_t5_embed.py` 9/9 on the cluster (`f77142a`) |
 | T4 BFS step distances | **done** | `checks/check_t4_grid_bfs.py` 9/9 on the cluster (`8842476`) |
-| T6 Target head | code written, not run | `checks/check_t6_target_head.py`, then `fit_target_head.py` on `sage-dragon-136` (room_v1) and `young-lion-140` (obstacles_25p) |
-| T7 BFS check (decision point) | not started | |
+| T6 Target head | check passed, fits running | `checks/check_t6_target_head.py` 12/12 (`5658931`). Fits: jobs 25668189 (`room_v1`, `sage-dragon-136`), 25668190 (`obstacles_25p`, `young-lion-140`) |
+| T7 BFS check (decision point) | code written, not run | `bfs_check.py`, needs the T6 heads. **Paused here until the T6 and T7 results are in** |
 | T1 `slipped` flag + counts | not started | |
 | T3 Monitor scaffold | not started | |
 | T8 `embedding_a` monitor | not started | |
