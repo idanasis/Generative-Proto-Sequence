@@ -312,7 +312,8 @@ class GPT(nn.Module):
         z: torch.Tensor,
         idx: Optional[torch.Tensor] = None,
         targets: Optional[torch.Tensor] = None,
-    ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        return_hidden: bool = False,
+    ):
         """Run the conditional decoder.
 
         Args:
@@ -329,6 +330,10 @@ class GPT(nn.Module):
             ``(B, T_total, vocab_size)`` with ``T_total = (T or 0) + 1`` (the leading
             position corresponds to the prefix conditioning token), and ``loss`` is the
             cross-entropy if ``targets`` was provided, otherwise ``None``.
+
+            With ``return_hidden=True`` (Phase 1 target head), a third element is
+            appended: the trunk output after ``ln_f`` and before ``head``, shape
+            ``(B, T_total, n_embd)``. Default ``False`` leaves the return value unchanged.
         """
         B = z.size(0)
 
@@ -372,6 +377,8 @@ class GPT(nn.Module):
                 targets.reshape(-1),
             )
 
+        if return_hidden:
+            return logits, loss, x
         return logits, loss
 
     # ------------------------------------------------------------------ #
@@ -389,7 +396,8 @@ class GPT(nn.Module):
         position_offset: int,
         past_key_values: Optional[list] = None,
         use_cache: bool = False,
-    ) -> Tuple[torch.Tensor, Optional[list]]:
+        return_hidden: bool = False,
+    ):
         """Run the Transformer trunk on a chunk of already-computed embeddings.
 
         Args:
@@ -400,7 +408,9 @@ class GPT(nn.Module):
 
         Returns:
             ``(logits, presents)`` with logits ``(B, chunk_len, vocab_size)`` and
-            ``presents`` the updated cache list (or ``None``).
+            ``presents`` the updated cache list (or ``None``). With ``return_hidden=True``
+            a third element is appended: the pre-``head`` hidden states
+            ``(B, chunk_len, n_embd)``.
         """
         chunk_len = embeddings.size(1)
         position_embeddings = self.pos_emb[:, position_offset:position_offset + chunk_len, :]
@@ -415,6 +425,8 @@ class GPT(nn.Module):
 
         x = self.ln_f(x)
         logits = self.head(x)
+        if return_hidden:
+            return logits, presents, x
         return logits, presents
 
     def init_decode(

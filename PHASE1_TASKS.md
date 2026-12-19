@@ -48,8 +48,8 @@ added and decided along the way is logged in
 | T0 Reference runs (open loop, noise) | in progress, other session | `sbatch/r0_openloop_noise.sbatch` on `main` |
 | Setup: flag-off reference run | running | CPU jobs 25667923 / 25667924 (identical, to confirm it repeats) |
 | T5 `Actor.embed()` | **done** | `checks/check_t5_embed.py` 9/9 on the cluster (`f77142a`) |
-| T4 BFS step distances | code written, check not run | `checks/check_t4_grid_bfs.py`, to run on the cluster |
-| T6 Target head | not started | needs a development checkpoint (24545029 / 24659562 / 24659564) |
+| T4 BFS step distances | **done** | `checks/check_t4_grid_bfs.py` 9/9 on the cluster (`8842476`) |
+| T6 Target head | code written, not run | `checks/check_t6_target_head.py`, then `fit_target_head.py` on `sage-dragon-136` (room_v1) and `young-lion-140` (obstacles_25p) |
 | T7 BFS check (decision point) | not started | |
 | T1 `slipped` flag + counts | not started | |
 | T3 Monitor scaffold | not started | |

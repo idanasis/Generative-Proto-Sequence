@@ -48,4 +48,63 @@ newest at the bottom. One line or a few per entry: what, where, why.
 - Check: `checks/check_t4_grid_bfs.py` covers hand-counted distances on a 3×3 map with a
   detour, an unreachable cell, and agreement with `get_path_length` on 200 random pairs on
   both Phase 1 maps (`room_v1`, `obstacles_25p`).
+  - *Result:* **9/9 PASS** on the cluster (`8842476`). All-pairs BFS builds in 0.08 s
+    (`room_v1`, 160 free cells) and 0.06 s (`obstacles_25p`, 147).
+
+## T5 follow-up
+
+- `Config.actor_use_batchnorm_linear_layers` defaults to **False**, and no sbatch file turns
+  it on, so the real actors have no batch norm. The eval-mode handling in `embed()` stays
+  (it covers runs that do use batch norm). The T5 check tested with batch norm on, which is
+  the stricter case.
+
+## T6: target head
+
+- **Development checkpoints** (frozen 1/2/8, lr 1e-4, levels 1–14, 100 pairs, seed 123):
+  - `room_v1`: `runs/SimpleGrid-v0__gps_simplegrid_levels__sage-dragon-136` (job 24545029)
+  - `obstacles_25p`: `runs/SimpleGrid-v0__gps_simplegrid_levels__young-lion-140` (job 24659564)
+  - Frozen runs save only `actor` and `critic`. The decoder is the pretrained `.pt`.
+- `mingpt_decoder.py`: new `return_hidden=False` option on `GPT.forward` and
+  `_forward_trunk`. When set, they also return the hidden states after `ln_f`, before
+  `head`. With the default, the return value is unchanged, so existing callers are
+  unaffected.
+- `generative/replanning/target_head.py`:
+  - **"Last token" = position L, the plan's last action** (z prefix at 0, action i at
+    i+1). That hidden state has seen z and the whole plan, and it is the one that predicts
+    EOS. The position is looked up per sample. Padding is EOS, and causal attention keeps
+    it from reaching position L.
+  - The hidden state is read with a **teacher-forced pass over the executed (trimmed)
+    plan**, not cached during generation. It is one cheap pass, and T8 must feed the head
+    exactly the same thing.
+  - `TargetHead` has two modes:
+    - `hidden`: the spec, `Linear(8 → 32)`, 288 params.
+    - `hidden+start`: ĝ = φ(s₀) + Linear([h; φ(s₀)]), zero-initialised, so it starts
+      exactly at the φ(s₀) baseline.
+    - Why the second mode: h is only 8-dim and may not carry where the plan starts. The
+      fit trains both, keeps the one with lower held-out MSE, and reports all numbers.
+  - Saved as `{config, state_dict, meta}`, so `load_target_head()` rebuilds the head
+    without needing its shape passed in.
+- `fit_target_head.py` (repo root, takes the same flags as `eval_checkpoint.py`):
+  - Fits on rollouts from the **train** pairs and reports on the **val** pairs (different
+    pairs), with the same seed-123 split the run trained on.
+  - Its own single-env loop, executing whole plans open loop with no cycle stop. A bare
+    env, not the vector env, so the end observation is never replaced by an auto-reset
+    observation.
+  - **Noise-free collection by default** (`--collect_random_action_prob 0`). The head
+    learns where a plan *should* end; under noise, the executed end is not that.
+  - **Only complete plans are used.** A plan cut by reaching the goal or by the step limit
+    has no observed "intended end". The cut count is printed.
+  - Plans are **sampled (Gumbel, as in training), 5 rollouts per pair** by default, for
+    more varied data. `--no-sample_plans` decodes by argmax.
+  - Plan trimming is the same as `eval_model` (`trim_action_sequence_from_eos_tokens`): a
+    leading EOS is replaced by the next token, and an all-EOS plan becomes `[DOWN]`,
+    counted as `invalid_all_eos`.
+  - Training: full-batch Adam, lr 1e-2, 3000 steps. The actor and decoder are frozen; the
+    embedding target is computed under `no_grad`.
+  - Output: a table of held-out MSE, median and mean L2 for the baseline ĝ = φ(s₀) and both
+    heads. The best head is saved to `<run_dir>/target_head.pt`.
+- Check: `checks/check_t6_target_head.py`, plumbing only, random weights. It covers: the
+  default return values unchanged, `head(hidden) == logits`, padded batch == one-by-one,
+  index = L, param count, and residual mode == baseline at init.
   - *Result:* pending (run on the cluster).
+- Fit results: pending → `EVIDENCE.md` §12 once in.
