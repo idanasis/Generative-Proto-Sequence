@@ -312,6 +312,34 @@ lr-1e-4 development checkpoints. Pull them from the cluster first.
   Before the first code change, run one short seeded run on `main` and save its logged
   returns as the reference. Re-use the same command for every flag-off check.
 
+**Branch.** This branch was cut at `11f00f7`. `sbatch/r0_openloop_noise.sbatch` arrived on
+`main` later (`5865eee`, merged in `56aaa2c`). Merge `main` in before starting code work.
+
+**Noise level: use the one T0 actually ran.** `r0`'s example uses 0.25 (the paper's level).
+T0 step 3, T9 ("noise 0.1") and T10 ("same as T0 with noise 0.1") still say 0.1. Wherever the
+tasks say "noise 0.1", read "the noise level of the T0 checkpoints". T9 must evaluate at the
+same noise those checkpoints trained at, or the open-loop row won't reproduce T0. Record the
+level chosen in `EVIDENCE.md` §12.1.
+
+**The cycle stop already cuts plans, but only in the test eval.** `get_reward_per_sequence`
+stops a plan when the intended next cell was already visited during that plan
+(`decoder_utils.py:294`–`:305`). This runs only when `visited_positions_stats` is passed, and
+that happens only with `verbose_stats=True`. That flag is set in the final test eval
+(`eval_with_pretrained_model`, `gps_simplegrid_levels.py:800`, also what `eval_checkpoint.py`
+runs). It is off in the val/train evals during training (`:890`) and in training rollouts.
+Consequences:
+- The "open loop" test numbers (T0, the T9 open-loop row) already include a rule that cuts
+  plans short, and under noise it partly reacts to slips: after a slip, the intended move
+  from the new cell can land on a visited cell. In T1, also log
+  `mean_cycle_stops_per_episode` next to `mean_slips_per_episode`. That shows how much
+  closed-loop behaviour the baseline already has, and gives T9 an honest comparison.
+- T3's monitor exit has to work in the eval loop whether or not the cycle stop is on. The two
+  can't double-count. The monitor checks after an action and the cycle stop checks before
+  the next one, so whichever ends the plan first is the only one counted.
+- Checkpoints are picked on validation without the cycle stop and tested with it. That
+  doesn't change between arms, so the comparison stays fair, but don't compare val and test
+  numbers directly.
+
 **T1.**
 - Compute the intended position with plain arithmetic (`agent_xy + MOVES[action]`, then the
   same bounds/obstacle check `step()` uses). It **must not** draw from `self.np_random`: one
