@@ -1570,3 +1570,116 @@ where you found it.
 | `sbatch/p1_pretrain_decoder.sbatch` | the above as a CPU job — no GPU slot. Note the name collides with `p1_full_1m.sbatch` |
 | `j1 <map> [weight] [pairs] [steps] [z_all] [n_layer] [n_head] [n_embd]` | args 6–8 are new; defaults 2/4/32 reproduce every prior run |
 | `j2 <map> [pairs] [nondeterministic]` | arg 3 is new; **1 is required for a real second seed** |
+
+---
+
+## 12. Phase 1 — closed-loop GPS: end-state monitor (from 2026-12-19)
+
+The replanning work the baseline hands off to: the agent currently commits to a generated
+sequence and executes it in full, and Phase 1 lets it re-evaluate mid-sequence. This is the
+paper's own named future work (§6).
+
+Only §12.1 — the T0 open-loop reference runs that every Phase 1 number is measured against
+— lives on this branch. The task list (`PHASE1_TASKS.md`), the implementation log
+(`closed-loop-integration.md`) and the development checkpoints in §12.2 are on the Phase 1
+branch and arrive here when it merges.
+
+### 12.1 T0 — open-loop baselines under action noise (2026-12-20)
+
+**What this is.** The reference every Phase 1 number is measured against, and the checkpoints
+T9 evaluates the end-state monitor on. *Open loop* = the agent commits to a generated
+sequence and executes it in full, which is what GPS does today.
+
+**Configuration.** Frozen pretrained 1L/2H/8E decoder
+(`gptVAE_l1_h2_e8_in10_lat16_var1_ep5000_seed42.pt`), levels 1–14, 100 pairs, 1M steps,
+`--no-torch_deterministic`, two seeds per map. `random_action_prob` **0.25** — the paper's
+own "random actions" setting (§5.3, Appendix C.2).
+
+`actor_lr` is **1e-4**, not the 1e-3 of §11.10. Two reasons, the second decisive: 1e-3
+reverses sign at levels 1–14, and the noise-0 reference cells were measured at 1e-4, so
+1e-3 would confound the cost of noise with the cost of the learning rate.
+
+Jobs **25678106 / 25678107** (`room_v1`) and **25678108 / 25678109** (`obstacles_25p`),
+6.69–6.81 h each, all four reaching 1M with best-val at 285k–430k — none truncated.
+Noise-0 references: **24545029 / 24659562** (`room_v1`), **24659564** (`obstacles_25p`).
+
+#### What the noise costs
+
+| metric | `room_v1` 0 → 0.25 | `obstacles_25p` 0 → 0.25 | seed spread at 0.25 |
+|---|---|---|---|
+| **ASR** | 0.810 → **0.617** (−0.193) | 0.715 → **0.591** (−0.124) | 0.033 / 0.088 |
+| **SGF** (gen/ep) | 7.63 → **11.28** (+48%) | 7.83 → **11.69** (+49%) | 0.42 / 0.40 |
+| **PER** (agent step ratio) | 0.509 → **0.342** (−33%) | 0.500 → **0.342** (−32%) | 0.021 / 0.001 |
+| actions/ep | 25.8 → **37.2** (+44%) | 25.7 → **36.7** (+43%) | 1.26 / 1.44 |
+| **revisits, current seq** | 0.011 → **1.120** (**×102**) | 0.013 → **1.110** (**×85**) | 0.115 / 0.019 |
+| plan length (valid act/seq) | 3.460 → **3.339** (−3.5%) | 3.353 → **3.183** (−5.1%) | 0.013 / 0.026 |
+
+**The noise level is right; no re-run needed.** Both ASR drops clear the 0.094 floor and both
+land near 0.6 — inside the band where a monitor has something to recover and the task is not
+hopeless. For calibration the paper reports 0.91 → 0.32 and 0.48 → 0.16 at the same noise,
+but at *its* level range of 20–30; the smaller drop here is expected at levels 1–14.
+
+#### ⚠ ASR is the wrong axis to evaluate the monitor on
+
+At 100 pairs the ASR floor is **0.094** (§11.5) while total headroom is **0.124** on
+`obstacles_25p`. A monitor would have to recover **>75%** of everything noise costs before
+its ASR result clears noise on that map, and **>49%** on `room_v1`. That is an unreasonable
+bar for a first mechanism: a monitor that genuinely works could easily produce an
+unpublishable ASR number.
+
+**The efficiency axes do not have this problem**, because their seed spread is small relative
+to the effect:
+
+| axis | effect of noise | observed seed spread | effect / spread |
+|---|---|---|---|
+| ASR | 0.12–0.19 | 0.033–0.088 | **1.4–5.8×** |
+| SGF | +3.7–3.9 gen/ep | 0.40–0.42 | **9–10×** |
+| PER | −0.16 | 0.001–0.021 | **8–167×** |
+| revisits, current seq | +1.10 | 0.019–0.115 | **10–58×** |
+
+**Evaluate T9/T10 on SGF and PER primarily, with ASR reported as "not degraded."** This is
+also the paper's own framing — GPS's claimed contribution is sequence-level efficiency, not
+raw success (§9).
+
+#### The deviation signal is unambiguous
+
+`revisits (current seq)` — the agent re-entering a cell inside the sequence it is *currently
+executing* — is **0.011 at noise 0 and 1.120 under noise, a factor of ~100**. Plans are drawn
+from a non-self-intersecting pool, so at noise 0 this is structurally near zero; essentially
+every count under noise is a plan that has left its intended track. It is the cleanest
+evidence that there is something for an end-state monitor to detect, and it is measured on
+the exact checkpoints T9 will load.
+
+#### Plan length shrinks under noise — a weak adaptive signal
+
+Mean plan length falls 3.460 → 3.339 (`room_v1`) and 3.353 → 3.183 (`obstacles_25p`), about
+3–5%, against a seed spread of 0.013–0.026. Both stay well clear of the 3.000 constant that
+end-to-end training pins (§11.3), so the pretrained decoder's length variation **survives
+noise** — the precondition for adaptive-length replanning.
+
+⚠ **Read this precisely.** These are agents *trained* in a noisy environment, not one agent
+evaluated under noise. The shortening is a training-time adaptation, not evidence of
+state-dependent length selection. It says the actor *can* be pushed toward shorter plans by
+the environment; it does not say it chooses length per state.
+
+#### Caveats
+
+- **`obstacles_25p` noise-0 is n=1** (0.715, job 24659564). Its −0.124 drop rests on a
+  single-seed baseline, against rule "two seeds per config at 100 pairs" (§2). The `room_v1`
+  cell has two seeds on both sides and is the stronger of the two.
+- **`obstacles_25p` seed spread under noise is 0.088**, essentially the whole floor. The mean
+  is usable; a single seed from that cell is not.
+- **`inventory.py` does not parse these runs** — it reads `=== J1:`/`=== J2:` headers and
+  `r0` echoes `=== R0:`, so T0 appears in its NOT PARSED list rather than its table.
+#### Checkpoints — what T9 loads
+
+| job | map | seed | ASR | run name → `runs/<name>/` | wandb |
+|---|---|---|---|---|---|
+| 25678106 | `room_v1` | #1 | 0.600 | `astral-salad-154` | `5h0n5513` |
+| 25678107 | `room_v1` | #2 | 0.633 | `still-glitter-156` | `2vrz9rd5` |
+| 25678108 | `obstacles_25p` | #1 | 0.547 | `divine-leaf-153` | `mecgf5ec` |
+| 25678109 | `obstacles_25p` | #2 | 0.635 | `genial-armadillo-155` | `rpd1gzxq` |
+
+Evaluate the monitor on **both seeds of a map** and report the pair, never one. The
+`obstacles_25p` seeds differ by 0.088 in ASR — the whole noise floor — so a monitor measured
+against `divine-leaf-153` alone could show a gain of 0.088 that is purely the seed.
