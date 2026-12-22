@@ -29,7 +29,15 @@
 #   A vs B identical    -> the change is invisible with its flags off. The check passes.
 #   A vs B different    -> the change leaks into the flags-off path. Look at the first line.
 #
-# Config: room_v1, random_action_prob 0.25 (so noise paths run), frozen pretrained 1/2/8,
+# NOISE IS 0, deliberately. eval_model builds a fresh env per evaluation and resets it with
+# no seed (gps_simplegrid_levels.py:519, :535), so under random_action_prob > 0 every eval
+# draws unseeded noise -- and the eval's sampled decoding then leaves the global torch RNG in
+# a run-dependent state, so training diverges from the first eval on. Measured: same code,
+# same node (job 25677278), split at global_step 5019, right after the step-5000 val eval.
+# At noise 0 the env never draws, so the run is reproducible on one node. Noise paths are
+# covered by their own checks (T1's slip-rate check), not by this one.
+#
+# Config: room_v1, random_action_prob 0, frozen pretrained 1/2/8,
 # actor_lr 1e-3, seed 123, deterministic, 20/20/20/50 pairs, 12k steps (3k exploration).
 # Short on purpose; it covers training rollouts, both buffer writes, val evals and the final
 # test eval (where the cycle stop runs). CPU only, no GPU slot.
@@ -60,7 +68,7 @@ OUT="${HOME}/Generative-Proto-Sequence/sbatch/logs/r_flagoff-${SLURM_JOB_ID}"
 
 ARGS=(
     --seed 123 --torch_deterministic
-    --obstacle_map 16x16_room_v1 --random_action_prob 0.25
+    --obstacle_map 16x16_room_v1 --random_action_prob 0
     --initialize_decoder_from_pretrained --no-train_decoder_end_to_end
     --decoder_model_path "${CKPT}"
     --decoder_n_layer 1 --decoder_n_head 2 --decoder_n_embd 8

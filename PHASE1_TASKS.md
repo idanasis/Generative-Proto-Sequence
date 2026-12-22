@@ -15,7 +15,11 @@ out of scope here.
 ## Ground rules (from CLAUDE.md — apply to every task)
 
 - Build on the **pretrained + frozen decoder**, shape **1 layer / 2 heads / 8 embd (1,192
-  params)**, `actor_learning_rate 1e-3`. Not the end-to-end default.
+  params)**. Not the end-to-end default.
+- **`actor_learning_rate` 1e-4**, matching T0's checkpoints (`EVIDENCE.md` §12.1 gives the
+  reasons: 1e-3 reverses sign at levels 1–14, and the noise-0 references are at 1e-4).
+  This supersedes the 1e-3 written here originally. Anything compared against T0 must use
+  T0's rate.
 - Every new behaviour behind a **default-off flag**. With the flag off, a run must be
   bit-identical to `main` (check with a short seeded run, compare logged returns).
 - **Two seeds per config** at 100 pairs; `--no-torch_deterministic` for independent seeds.
@@ -45,12 +49,13 @@ added and decided along the way is logged in
 
 | task | status | where it stands |
 |---|---|---|
-| T0 Reference runs (open loop, noise) | in progress, other session | `sbatch/r0_openloop_noise.sbatch` on `main` |
-| Setup: flag-off reference run | **does not repeat across nodes, investigating** | 25668855 / 25668856 (different CPU types) are identical until step 1346, then split, after learning starts at 1000. New `sbatch/r_flagoff_check.sbatch` runs both copies on one node. Next: run it with the same code twice. **Blocks T1/T3's flag-off checks** |
+| T0 Reference runs (open loop, noise) | **done** (other session, on `main`) | Noise 0.25, lr 1e-4. Checkpoints `astral-salad-154`, `still-glitter-156` (`room_v1`), `divine-leaf-153`, `genial-armadillo-155` (`obstacles_25p`). `EVIDENCE.md` §12.1 on `main` |
+| T6 + T7 on T0 checkpoints | queued | Jobs 25788115–18, one per checkpoint |
+| Setup: flag-off check | **cause found, fix to confirm** | Eval envs reset **unseeded**, so under noise each eval differs and training diverges after the first eval (same node: step 5019). Across nodes there's also CPU floating-point drift. Fix: `r_flagoff_check.sbatch` at **noise 0**, on one node. Confirm with `r_flagoff ~/gps-ref ~/gps-ref` → `IDENTICAL`. Blocks T1/T3 until then |
 | T5 `Actor.embed()` | **done** | `checks/check_t5_embed.py` 9/9 on the cluster (`f77142a`) |
 | T4 BFS step distances | **done** | `checks/check_t4_grid_bfs.py` 9/9 on the cluster (`8842476`) |
 | T6 Target head | **done (dev checkpoints)**: `room_v1` passes; `obstacles_25p` passes on MSE only | Held-out MSE 0.53× / 0.63× the φ(s₀) baseline; `hidden+start` kept on both. `EVIDENCE.md` §12.2. Heads in `runs/<dev run>/target_head.pt` | `checks/check_t6_target_head.py` 12/12 (`5658931`). Two startup crashes fixed (25668189/90, 25668328/29). Smoke test on 3 pairs passed (`96a1a78`) |
-| T7 BFS check (decision point) | **running** (25677196 `room_v1`, 25677197 `obstacles_25p`) | The gate is now the **≤5-step Spearman**, errors are in units of m1 (the 1-step distance). See the log. **Paused here until the T6 and T7 results are in** |
+| T7 BFS check (decision point) | **done: gate FAILS on both maps** (25677196 / 25677197) | Spearman (≤ 5 steps) **0.20** `room_v1`, **0.16** `obstacles_25p`, against ≥ 0.7. One step ≈ half the distance range, and target error ≈ 1.1–1.2 × m1. Per the rule: temporal-distance task (doc 4.3) before T8. **Decision: try minimal changes first**: `bfs_check.py --sweep` (every actor layer × euclid/cosine). `EVIDENCE.md` §12.2 |
 | T1 `slipped` flag + counts | not started | |
 | T3 Monitor scaffold | not started | |
 | T8 `embedding_a` monitor | not started | |

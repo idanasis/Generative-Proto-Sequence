@@ -1612,4 +1612,33 @@ Jobs 25668819 / 25668820, 617 s / 213 s on CPU.
   held-out are disjoint pairs — but don't read the held-out number as "typical plan
   accuracy".
 
-**T7:** pending.
+**T7 — does embedding distance count grid steps? No.** `bfs_check.py`, jobs
+25677196 / 25677197. 10 val pairs per map (start and goal fixed, agent moved over every free
+cell), all cell pairs compared with BFS steps. The gate is Spearman over pairs ≤ 5 steps
+apart, the monitor's range (decision logged in `closed-loop-integration.md`).
+
+| | `room_v1` | `obstacles_25p` |
+|---|---|---|
+| cell pairs | 125,610 | 105,850 |
+| **Spearman, ≤ 5 steps** (gate ≥ ~0.7) | **0.201** | **0.161** |
+| Spearman, all pairs | 0.192 | 0.124 |
+| m1 = median L2 at 1 step | 0.1275 | 0.1477 |
+| m2 = median L2 at 2 steps | 0.1719 | 0.1945 |
+| median L2 keeps growing until | 8 steps (plateau ≈ 0.24–0.25) | 12 steps (plateau ≈ 0.33) |
+| target error ‖ĝ − φ(s_end)‖, median | 0.152 = **1.19 × m1** | 0.157 = **1.06 × m1** |
+| baseline ‖φ(s₀) − φ(s_end)‖, median | 0.186 = 1.46 × m1 | 0.154 = 1.04 × m1 |
+
+Median L2 by steps, `room_v1`: 0.127, 0.172, 0.202, 0.219, 0.230, 0.236, 0.240, 0.241 (1–8).
+`obstacles_25p`: 0.148, 0.194, 0.221, 0.242, 0.259, 0.280, 0.292, 0.303 (1–8).
+
+- **Gate: FAIL on both maps**, far from the line (0.20 / 0.16 against 0.7). Per T7's rule:
+  the temporal-distance term (doc 4.3) comes before T8.
+- **The distance does grow with steps on average** (medians are monotone), but individual
+  pairs barely follow that order. **One step already covers half the range** (m1 ≈ 0.5 ×
+  plateau), so a 1-step and a 6-step pair are often indistinguishable. The actor's last
+  hidden layer encodes what the policy needs, not how far apart two cells are.
+- **For the monitor:** a 1-step slip moves φ by ≈ m1, while the target alone is off by
+  1.1–1.2 × m1. On `obstacles_25p` the head doesn't beat "nothing moves" at the median.
+  A margin of 1–2 × m1 would fire mostly on target noise.
+- Caveat: development actors at lr 1e-4, not T0's. A gap this size, on both maps, is
+  unlikely to close with a better-trained actor, but re-measure on T0 before quoting.

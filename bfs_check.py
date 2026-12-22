@@ -51,6 +51,9 @@ class BfsCheckConfig(FitConfig):
     """default <run_dir>/target_head.pt; skip part 2 if missing"""
     out_dir: str = ""
     """default <run_dir>/bfs_check"""
+    sweep: bool = False
+    """also score every actor layer x {euclid, cosine} on the same cell pairs (T7 follow-up,
+       options 1+2). Off by default: parts 1 and 2 are unchanged either way."""
 
 
 def ranks(x: np.ndarray) -> np.ndarray:
@@ -67,9 +70,8 @@ def spearman(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.corrcoef(ranks(a), ranks(b))[0, 1])
 
 
-@torch.no_grad()
-def cell_embeddings(env: SimpleGridEnv, actor, pair, device) -> dict:
-    """phi(agent on cell c) for every free cell c != goal, within one real episode.
+def cell_obs(env: SimpleGridEnv, pair, device) -> tuple[list, torch.Tensor]:
+    """Observations with the agent on every free cell c != goal, within one real episode.
 
     The observation also marks the episode's start cell, so start AND goal stay fixed (from
     a real val pair) and only the agent moves -- exactly the states that episode can be in.
@@ -81,8 +83,68 @@ def cell_embeddings(env: SimpleGridEnv, actor, pair, device) -> dict:
     for c in cells:
         env.agent_xy = c
         obs.append(to_obs(env))
-    emb = actor.embed(torch.tensor(np.stack(obs), dtype=torch.float32, device=device))
-    return dict(zip(cells, emb.cpu().numpy()))
+    return cells, torch.tensor(np.stack(obs), dtype=torch.float32, device=device)
+
+
+@torch.no_grad()
+def cell_embeddings(env: SimpleGridEnv, actor, pair, device) -> dict:
+    """phi(agent on cell c) for every free cell c != goal, within one real episode."""
+    cells, obs = cell_obs(env, pair, device)
+    return dict(zip(cells, actor.embed(obs).cpu().numpy()))
+
+
+@torch.no_grad()
+def layer_features(actor, obs: torch.Tensor) -> dict:
+    """Every readout of the actor for ``obs``, in eval mode (no parameter or buffer changes).
+
+    cnn        raw CNN features (flattened)
+    pos_agent  the agent's sinusoidal position encoding alone (what the actor is told about
+               where the agent is; the goal's encoding is constant within one episode)
+    cnn+pos    CNN + agent/goal position encodings: the input to the linear heads
+    h<i>_<d>   head 0 after hidden layer i (after its activation), d-dim; the last one is
+               exactly Actor.embed (T5)
+    z_out      head 0's output: the latent z the decoder is conditioned on
+    """
+    was_training = actor.training
+    actor.eval()
+    try:
+        cnn = actor.cnn(obs).flatten(1)
+        x = actor._create_agent_goal_pe_features(obs, cnn)
+        feats = {"cnn": cnn, "cnn+pos": x}
+        if actor.use_position_encoding:
+            feats["pos_agent"] = x[:, cnn.shape[1]: cnn.shape[1] + actor.embedding_dim]
+        h, i = x, 0
+        for module in actor.linear_heads[0]:
+            h = module(h)
+            if not isinstance(module, (torch.nn.Linear, torch.nn.BatchNorm1d)):
+                i += 1
+                feats[f"h{i}_{h.shape[1]}"] = h
+        feats["z_out"] = h  # last module is the final Linear
+        return feats
+    finally:
+        actor.train(was_training)
+
+
+def pair_distances(f: torch.Tensor, kind: str) -> np.ndarray:
+    """(n, n) distance matrix: Euclidean, or cosine distance 1 - cos."""
+    f = f.double()
+    if kind == "euclid":
+        return torch.cdist(f, f).cpu().numpy()
+    fn = torch.nn.functional.normalize(f, dim=1)
+    return (1.0 - fn @ fn.T).cpu().numpy()
+
+
+def step_stats(steps: np.ndarray, d: np.ndarray, local_max: int) -> dict:
+    """The part-1 measures for one (readout, distance) combination."""
+    local = steps <= local_max
+    ks = np.arange(1, int(steps.max()) + 1)
+    med = np.array([np.median(d[steps == k]) if np.any(steps == k) else np.nan for k in ks])
+    flat = [k for k in ks[1:] if not med[k - 1] > med[k - 2]]
+    far = d[steps >= 10]
+    m1 = float(med[0])
+    return {"rho_local": spearman(steps[local], d[local]), "rho_all": spearman(steps, d),
+            "m1": m1, "grows_until": int(flat[0] - 1) if flat else int(ks[-1]),
+            "m1_over_far": m1 / float(np.median(far)) if len(far) else float("nan")}
 
 
 def plot(steps: np.ndarray, l2: np.ndarray, title: str, path: Path) -> None:
@@ -211,10 +273,49 @@ def main() -> None:
                else "LOW -- distance does not count steps; open the temporal-distance task")
     lines += ["", f"Recommendation: Spearman(<= {cfg.local_max_steps} steps) {rho_local:.2f} -> {verdict}.",
               f"   candidate margin m: {m1:.4f} (1 step) .. {m2:.4f} (2 steps)"]
+
+    # ---- 3. (--sweep) does any other readout of the actor count steps? ----
+    if cfg.sweep:
+        acc: dict = {}
+        for goal in goals:
+            cells, obs = cell_obs(env, by_goal[goal], device)
+            n = len(cells)
+            S = np.full((n, n), -1)
+            for i in range(n):
+                for j in range(i + 1, n):
+                    S[i, j] = steps_table.get((cells[i], cells[j]), -1)
+            iu = np.nonzero(S > 0)
+            k = S[iu]
+            for name, f in layer_features(actor, obs).items():
+                for kind in ("euclid", "cosine"):
+                    d = pair_distances(f, kind)[iu]
+                    a = acc.setdefault((name, int(f.shape[1]), kind), ([], []))
+                    a[0].append(k)
+                    a[1].append(d)
+        table = []
+        for (name, dim, kind), (ks_l, ds_l) in acc.items():
+            st = step_stats(np.concatenate(ks_l), np.concatenate(ds_l), cfg.local_max_steps)
+            table.append({"readout": name, "dim": dim, "distance": kind, **st})
+        table.sort(key=lambda r: -r["rho_local"])
+        with open(out_dir / "layers.csv", "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=list(table[0]))
+            w.writeheader()
+            w.writerows(table)
+        lines += ["", "3. Sweep: every actor readout x distance, same cell pairs, sorted by rho(<= "
+                  f"{cfg.local_max_steps} steps). m1/far = 1-step distance over the median at >= 10 "
+                  "steps (lower = more range left for counting).",
+                  f"   {'readout':<12}{'dim':>7}  {'distance':<8}{'rho<=5':>8}{'rho_all':>9}"
+                  f"{'grows to':>10}{'m1/far':>8}"]
+        lines += [f"   {r['readout']:<12}{r['dim']:>7}  {r['distance']:<8}{r['rho_local']:>8.3f}"
+                  f"{r['rho_all']:>9.3f}{r['grows_until']:>10}{r['m1_over_far']:>8.2f}" for r in table]
+        lines += ["   (part 1 above = h<last>, euclid. A readout other than that would also need its "
+                  "own target head before T8.)"]
+
     summary = "\n".join(lines)
     print(summary)
     (out_dir / "summary.txt").write_text(summary + "\n")
-    print(f"\nwrote {out_dir}/pairs.csv, steps_vs_l2.png, summary.txt")
+    print(f"\nwrote {out_dir}/pairs.csv, steps_vs_l2.png, summary.txt"
+          + (", layers.csv" if cfg.sweep else ""))
 
 
 if __name__ == "__main__":

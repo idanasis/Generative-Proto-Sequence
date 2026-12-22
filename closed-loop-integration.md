@@ -51,6 +51,41 @@ newest at the bottom. One line or a few per entry: what, where, why.
     - Step 1: `r_flagoff_check ~/gps-ref ~/gps-ref` (same code twice) tells the two
       candidates apart.
     - Later checks: `r_flagoff_check ~/gps-ref ~/Generative-Proto-Sequence`.
+  - **Step 1 result, job 25677278 (same code twice, one node): DIFFERENT.** Even the final
+    test evals disagree (mean visited-position count 0.0 vs 0.667). **Not hardware.**
+    Something in the learning path is unseeded or nondeterministic.
+    - Ruled out by reading the code: replay sampling (`ReplayMemory.sample` →
+      `random.sample`, seeded by `set_seed`), and the env RNG (seeded on the first vector
+      reset, consistent with 18 identical episodes).
+    - **Suspect:** `set_seed` sets `os.environ["PYTHONHASHSEED"]` at runtime. Python fixes
+      its str/bytes hash seed at interpreter startup, so this does nothing, and iteration
+      order of any str-keyed set or dict varies between runs. Not yet shown to be the cause.
+    - Next: find the first differing `global_step` in the `.cmp` files. Then rerun
+      `r_flagoff` with `PYTHONHASHSEED=123` exported before `python` starts.
+  - **Root cause found (not `PYTHONHASHSEED`).** Same node (AMD EPYC 7763): training
+    episodes are identical up to **global_step 5019**, right after the first val eval at
+    5000.
+    - `eval_model` builds a **fresh env per evaluation** (`gps_simplegrid_levels.py:519`)
+      and calls `envs.reset()` **without a seed** (`:535`). The env's generator is created
+      as `np.random.default_rng()` (unseeded, `simple_grid_levels.py:317`) and is only
+      seeded by `reset(seed=...)`.
+    - Under `random_action_prob > 0`, eval noise is therefore drawn from OS entropy. Eval
+      also decodes with sampling, which uses the global torch RNG. A different number of
+      plans leaves that RNG in a different state, so **training diverges from the first
+      eval on**.
+    - The cross-node split at step 1346 (before any eval) is a separate effect: Intel vs
+      AMD floating-point. Same-node runs remove it.
+  - **Consequences beyond Phase 1:**
+    - **No noisy test number in this repo repeats exactly** (T0's included). They are
+      reproducible only statistically.
+    - T9's "open-loop row must reproduce T0" can only mean "within noise".
+    - A seeded eval reset would fix it. It changes eval behaviour, so it belongs behind a
+      default-off flag, and it would make T9's arms repeatable. To propose in T9; not
+      changed now.
+  - **Fix for the flag-off check: noise 0** in `r_flagoff_check.sbatch` (the reason is in
+    its header). At noise 0 the eval env never draws a random number. Noise paths are
+    covered by their own checks (T1's slip rate). No training code changed. Next: rerun
+    `r_flagoff ~/gps-ref ~/gps-ref` to confirm `IDENTICAL`.
 
 ## T5: `Actor.embed()`
 
@@ -216,6 +251,29 @@ newest at the bottom. One line or a few per entry: what, where, why.
       a deviation of N steps from a larger one, so this caps what the distance can see.
   - Smoke run on the fixed script (`714977a`): **SMOKE OK**, all new lines present
     (≤5-step ρ marked as the one that decides, "grows up to 6 steps", errors as × m1).
+  - **Real run, jobs 25677196 / 25677197: gate FAILS on both maps.** Spearman (≤ 5 steps)
+    0.201 `room_v1`, 0.161 `obstacles_25p`. m1 0.128 / 0.148, about half the plateau.
+    Target error 1.19 / 1.06 × m1. Full table in `EVIDENCE.md` §12.2.
+    - Per the task's rule: the **temporal-distance term (doc 4.3) comes before T8**. T1
+      and T3 don't depend on this and can go ahead, but they're blocked separately by the
+      flag-off check above.
+  - **Decision (user): no new learned component yet. First try minimal changes:**
+    other readouts of the actor (option 1) and cosine distance (option 2).
+  - `bfs_check.py --sweep` (off by default; parts 1 and 2 unchanged either way). On the
+    same cell pairs, it scores every actor readout with both Euclidean and cosine
+    distance. The readouts: `cnn`, `pos_agent` (the agent's sinusoidal position encoding
+    alone), `cnn+pos` (the heads' input, ~11k-dim), each hidden layer `h<i>_<dim>`, and
+    `z_out` (the decoder's input z). Each row reports ρ (≤ 5 steps), ρ (all), how many
+    steps the distance keeps growing, and m1/far (1-step distance ÷ median at ≥ 10 steps;
+    lower = more range left for counting). Sorted by ρ (≤ 5), written to `layers.csv`.
+    - Distances are computed as full n×n matrices per pair (`torch.cdist` / cosine), so
+      the 11k-dim readouts take seconds.
+    - Built-in consistency check: row `h3_32` / euclid is exactly part 1's readout,
+      distance and pairs, so it must reproduce part 1's ρ.
+    - `cell_obs()` split out of `cell_embeddings()` so part 1 and the sweep build the same
+      observations. Part 1's behaviour is unchanged.
+    - Not a monitor change. A readout other than `h3_32` would also need its own target
+      head before T8.
   - Reports Spearman for **all pairs** and for **pairs ≤ 5 steps apart**. The monitor only
     sees small deviations, so the local number matters as much as the global one.
   - Reports the median L2 per BFS step, plus the median L2 at exactly 1 step and at 2 steps.
