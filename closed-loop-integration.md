@@ -274,6 +274,33 @@ newest at the bottom. One line or a few per entry: what, where, why.
       observations. Part 1's behaviour is unchanged.
     - Not a monitor change. A readout other than `h3_32` would also need its own target
       head before T8.
+  - **Sweep results**, 6 checkpoints (2 dev, 4 T0), jobs 25788541–46. They ran on the GPU
+    partition: the CPU partition was full (0 idle nodes, ~2,200 pending, FairShare 0.013),
+    and the scripts still compute on CPU (no `--cuda`). The GPU limit was **3** concurrent
+    jobs, not the 5 in CLAUDE.md.
+    - The smoke run's consistency check passed: the `h3_32` euclid row matched part 1.
+    - Best learned readout: `h1_512` cosine, ρ (≤ 5) 0.46–0.55. **None reaches 0.7.**
+    - `pos_agent` 0.92–0.94, identical per map: the fixed coordinate encoding. It can't see
+      walls and has no Atari counterpart, so it's a grid-only reference, not a candidate.
+    - Cosine > Euclidean on every readout. Distance information fades with depth.
+    - **Verdict: options 1+2 don't fix T7.** Full table in `EVIDENCE.md` §12.2.
+  - **Sweep, round 2 (user: 0.55 is close, try more cheap transforms).** The best learned
+    readout, `h1_512`, is one Linear + leaky ReLU on top of `cnn+pos`, and `cnn+pos`
+    contains the exact position encoding (ρ 0.94). So the position information is there,
+    mixed with policy features. New untrained variants, all inside `--sweep`:
+    - `h<i>pre_<d>`: each hidden layer **before** its activation.
+    - Distances `l1`, `z-euclid`, `z-cosine`. `z-` = z-score each feature dimension over
+      the episode's cells first, so high-variance dimensions can't drown the rest.
+      `DISTANCES` holds all five.
+    - **Selection rule, against picking a lucky max:** choose the winner on the 2 dev
+      checkpoints only, then confirm it unchanged on the 4 T0 ones. With ~60 variants, the
+      raw maximum over all 6 checkpoints is optimistic.
+    - Output goes to `bfs_sweep2/`, so round 1 is kept.
+    - Route 1 (the slip-detection script) still decides; ρ is the proxy.
+  - The smoke-test command was wrong. `python ... | tail && echo "SMOKE OK"` tests
+    `tail`'s exit code, so it printed `SMOKE OK` even when Python crashed (no env
+    active). Fixed with `set -o pipefail`. A fresh login shell needs `module load anaconda`
+    before `source activate gps_env`.
   - Reports Spearman for **all pairs** and for **pairs ≤ 5 steps apart**. The monitor only
     sees small deviations, so the local number matters as much as the global one.
   - Reports the median L2 per BFS step, plus the median L2 at exactly 1 step and at 2 steps.

@@ -50,7 +50,9 @@ added and decided along the way is logged in
 | task | status | where it stands |
 |---|---|---|
 | T0 Reference runs (open loop, noise) | **done** (other session, on `main`) | Noise 0.25, lr 1e-4. Checkpoints `astral-salad-154`, `still-glitter-156` (`room_v1`), `divine-leaf-153`, `genial-armadillo-155` (`obstacles_25p`). `EVIDENCE.md` §12.1 on `main` |
-| T6 + T7 on T0 checkpoints | queued | Jobs 25788115–18, one per checkpoint |
+| T6 + T7 on T0 checkpoints | **done** | Head 0.60–0.68× the baseline's error on all 4. φ ρ (≤ 5 steps) 0.15–0.20, same as dev. `EVIDENCE.md` §12.2 |
+| T7 sweep (options 1+2) | **round 1 done: no learned readout passes**; round 2 to run | Best learned: `h1_512` cosine, ρ 0.46–0.55 across 6 checkpoints. `pos_agent` 0.92–0.94 but it's the fixed coordinate encoding (grid-only). Round 2 adds pre-activation, L1 and z-scored distances; chosen on dev, confirmed on T0. §12.2 |
+| Slip-detection check (route 1) | next | Offline: score each candidate signal on noisy rollouts against the true slips (AUC, false alarms) |
 | Setup: flag-off check | **cause found, fix to confirm** | Eval envs reset **unseeded**, so under noise each eval differs and training diverges after the first eval (same node: step 5019). Across nodes there's also CPU floating-point drift. Fix: `r_flagoff_check.sbatch` at **noise 0**, on one node. Confirm with `r_flagoff ~/gps-ref ~/gps-ref` → `IDENTICAL`. Blocks T1/T3 until then |
 | T5 `Actor.embed()` | **done** | `checks/check_t5_embed.py` 9/9 on the cluster (`f77142a`) |
 | T4 BFS step distances | **done** | `checks/check_t4_grid_bfs.py` 9/9 on the cluster (`8842476`) |

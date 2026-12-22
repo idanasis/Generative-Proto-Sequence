@@ -1642,3 +1642,41 @@ Median L2 by steps, `room_v1`: 0.127, 0.172, 0.202, 0.219, 0.230, 0.236, 0.240, 
   A margin of 1–2 × m1 would fire mostly on target noise.
 - Caveat: development actors at lr 1e-4, not T0's. A gap this size, on both maps, is
   unlikely to close with a better-trained actor, but re-measure on T0 before quoting.
+
+**T6 + T7 on the T0 checkpoints** (lr 1e-4, trained under noise 0.25, §12.1). Same scripts,
+collection noise-free. Jobs 25788115 and 25788547–49.
+
+| checkpoint | map, seed | head held-out MSE vs φ(s₀) baseline | ρ (≤ 5 steps), φ = `h3_32` euclid |
+|---|---|---|---|
+| `astral-salad-154` | `room_v1` #1 | 0.68× | 0.17 |
+| `still-glitter-156` | `room_v1` #2 | 0.60× | 0.18 |
+| `divine-leaf-153` | `obstacles_25p` #1 | 0.65× | 0.15 |
+| `genial-armadillo-155` | `obstacles_25p` #2 | 0.64× | 0.20 |
+
+Same picture as the development actors: the head beats the baseline on all four, and the
+embedding does not count steps. **Training under noise does not change it.**
+
+**Sweep: does any other readout of the actor count steps?** `bfs_check.py --sweep`, every
+readout × {Euclidean, cosine}, same cell pairs. ρ over pairs ≤ 5 steps; gate ≥ ~0.7.
+Jobs 25788541–46. Full tables in `runs/<run>/bfs_sweep/layers.csv`.
+
+| readout | `room_v1`: dev / T0 #1 / T0 #2 | `obstacles_25p`: dev / T0 #1 / T0 #2 |
+|---|---|---|
+| `pos_agent` (fixed sinusoidal encoding of the agent's cell) | 0.94 / 0.94 / 0.94 | 0.92 / 0.92 / 0.92 |
+| `h1_512`, cosine (best learned) | 0.55 / 0.51 / 0.50 | 0.49 / 0.46 / 0.48 |
+| `cnn+pos`, cosine | 0.45 / 0.44 / 0.49 | 0.48 / 0.48 / 0.52 |
+| `h3_32`, euclid (= φ, part 1) | 0.20 / 0.17 / 0.18 | 0.16 / 0.15 / 0.20 |
+
+- **No learned readout passes.** The best, `h1_512` with cosine, reaches 0.46–0.55: about
+  2.5× the current φ, still well short of 0.7.
+- **`pos_agent` passes but is not learned.** Its ρ is identical on every checkpoint of a map
+  because it is a fixed function of the agent's (row, col). It counts straight-line distance
+  rather than steps (it can't see walls; all-pairs ρ 0.80 / 0.76) and has no Atari
+  counterpart. It is usable only as a grid-only reference, near the oracle in plan doc §4.6.
+  `cnn+pos` contains it, which flatters `cnn+pos` relative to plain `cnn` (ρ ≈ 0.17 in
+  the smoke run).
+- **Cosine beats Euclidean on every readout**, by 0.05–0.15.
+- **Distance information fades with depth** through the learned layers: h1 > h2 > h3 > z.
+- **Verdict: minimal changes (other readouts, cosine) do not fix T7.** The remaining routes
+  are a learned temporal-distance term (plan doc §4.3), or a different signal that doesn't
+  need a step-counting embedding (for example critic surprise).

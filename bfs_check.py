@@ -103,6 +103,7 @@ def layer_features(actor, obs: torch.Tensor) -> dict:
     cnn+pos    CNN + agent/goal position encodings: the input to the linear heads
     h<i>_<d>   head 0 after hidden layer i (after its activation), d-dim; the last one is
                exactly Actor.embed (T5)
+    h<i>pre_<d> the same layer before its activation (the leaky ReLU bends what it passes)
     z_out      head 0's output: the latent z the decoder is conditioned on
     """
     was_training = actor.training
@@ -113,9 +114,12 @@ def layer_features(actor, obs: torch.Tensor) -> dict:
         feats = {"cnn": cnn, "cnn+pos": x}
         if actor.use_position_encoding:
             feats["pos_agent"] = x[:, cnn.shape[1]: cnn.shape[1] + actor.embedding_dim]
+        head = list(actor.linear_heads[0])
         h, i = x, 0
-        for module in actor.linear_heads[0]:
+        for j, module in enumerate(head):
             h = module(h)
+            if isinstance(module, torch.nn.Linear) and j < len(head) - 1:
+                feats[f"h{i + 1}pre_{h.shape[1]}"] = h
             if not isinstance(module, (torch.nn.Linear, torch.nn.BatchNorm1d)):
                 i += 1
                 feats[f"h{i}_{h.shape[1]}"] = h
@@ -125,11 +129,28 @@ def layer_features(actor, obs: torch.Tensor) -> dict:
         actor.train(was_training)
 
 
+DISTANCES = ("euclid", "cosine", "l1", "z-euclid", "z-cosine")
+
+
 def pair_distances(f: torch.Tensor, kind: str) -> np.ndarray:
-    """(n, n) distance matrix: Euclidean, or cosine distance 1 - cos."""
+    """(n, n) distance matrix between the rows of ``f``.
+
+    euclid / l1  plain L2 / L1 distance
+    cosine       1 - cos
+    z-*          the same after z-scoring each feature dimension over the n rows (the cells of
+                 one episode), so a few high-variance dimensions can't drown the rest out.
+                 Constant dimensions are left at 0. At run time the mean/std would come from
+                 rollouts, fitted once.
+    """
     f = f.double()
+    if kind.startswith("z-"):
+        sd = f.std(dim=0, keepdim=True)
+        f = (f - f.mean(dim=0, keepdim=True)) / torch.where(sd > 0, sd, torch.ones_like(sd))
+        kind = kind[2:]
     if kind == "euclid":
         return torch.cdist(f, f).cpu().numpy()
+    if kind == "l1":
+        return torch.cdist(f, f, p=1).cpu().numpy()
     fn = torch.nn.functional.normalize(f, dim=1)
     return (1.0 - fn @ fn.T).cpu().numpy()
 
@@ -287,7 +308,7 @@ def main() -> None:
             iu = np.nonzero(S > 0)
             k = S[iu]
             for name, f in layer_features(actor, obs).items():
-                for kind in ("euclid", "cosine"):
+                for kind in DISTANCES:
                     d = pair_distances(f, kind)[iu]
                     a = acc.setdefault((name, int(f.shape[1]), kind), ([], []))
                     a[0].append(k)
@@ -304,9 +325,9 @@ def main() -> None:
         lines += ["", "3. Sweep: every actor readout x distance, same cell pairs, sorted by rho(<= "
                   f"{cfg.local_max_steps} steps). m1/far = 1-step distance over the median at >= 10 "
                   "steps (lower = more range left for counting).",
-                  f"   {'readout':<12}{'dim':>7}  {'distance':<8}{'rho<=5':>8}{'rho_all':>9}"
+                  f"   {'readout':<12}{'dim':>7}  {'distance':<9}{'rho<=5':>8}{'rho_all':>9}"
                   f"{'grows to':>10}{'m1/far':>8}"]
-        lines += [f"   {r['readout']:<12}{r['dim']:>7}  {r['distance']:<8}{r['rho_local']:>8.3f}"
+        lines += [f"   {r['readout']:<12}{r['dim']:>7}  {r['distance']:<9}{r['rho_local']:>8.3f}"
                   f"{r['rho_all']:>9.3f}{r['grows_until']:>10}{r['m1_over_far']:>8.2f}" for r in table]
         lines += ["   (part 1 above = h<last>, euclid. A readout other than that would also need its "
                   "own target head before T8.)"]
