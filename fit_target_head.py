@@ -149,6 +149,24 @@ def errors(pred: torch.Tensor, target: torch.Tensor) -> dict:
             "mean_l2": float(d.mean())}
 
 
+def train_head(h: torch.Tensor, e0: torch.Tensor, e_end: torch.Tensor, mode: str,
+               cfg: "FitConfig", device) -> TargetHead:
+    """Full-batch Adam on MSE(head(h, e0), e_end); the inputs are fixed (no_grad) tensors.
+
+    Shared with slip_check.py, so every embedding space gets its head fitted the same way.
+    """
+    torch.manual_seed(cfg.seed)
+    head = TargetHead(n_embd=h.size(1), emb_dim=e0.size(1), mode=mode).to(device)
+    opt = torch.optim.Adam(head.parameters(), lr=cfg.fit_lr)
+    for _ in range(cfg.fit_steps):
+        loss = ((head(h, e0) - e_end) ** 2).mean()
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+    head.eval()
+    return head
+
+
 def load_models(cfg: Config, run_dir: Path):
     """Trained actor + frozen decoder for ``run_dir``, plus the run's seed-matched split.
 
@@ -214,20 +232,11 @@ def main() -> None:
           f"min {min(lengths)}, max {max(lengths)}")
 
     fit, held = features(fit_raw, actor, gpt), features(held_raw, actor, gpt)
-    emb_dim, n_embd = fit["e0"].size(1), fit["h"].size(1)
 
     report = {"baseline g=phi(s0)": errors(held["e0"], held["e_end"])}
     heads = {}
     for mode in MODES:
-        torch.manual_seed(cfg.seed)
-        head = TargetHead(n_embd=n_embd, emb_dim=emb_dim, mode=mode).to(device)
-        opt = torch.optim.Adam(head.parameters(), lr=cfg.fit_lr)
-        for _ in range(cfg.fit_steps):
-            loss = ((head(fit["h"], fit["e0"]) - fit["e_end"]) ** 2).mean()
-            opt.zero_grad()
-            loss.backward()
-            opt.step()
-        head.eval()
+        head = train_head(fit["h"], fit["e0"], fit["e_end"], mode, cfg, device)
         with torch.no_grad():
             report[f"head {mode} (fit)"] = errors(head(fit["h"], fit["e0"]), fit["e_end"])
             report[f"head {mode} (held-out)"] = errors(head(held["h"], held["e0"]), held["e_end"])

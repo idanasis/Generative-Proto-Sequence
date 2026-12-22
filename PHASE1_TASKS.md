@@ -52,7 +52,8 @@ added and decided along the way is logged in
 | T0 Reference runs (open loop, noise) | **done** (other session, on `main`) | Noise 0.25, lr 1e-4. Checkpoints `astral-salad-154`, `still-glitter-156` (`room_v1`), `divine-leaf-153`, `genial-armadillo-155` (`obstacles_25p`). `EVIDENCE.md` §12.1 on `main` |
 | T6 + T7 on T0 checkpoints | **done** | Head 0.60–0.68× the baseline's error on all 4. φ ρ (≤ 5 steps) 0.15–0.20, same as dev. `EVIDENCE.md` §12.2 |
 | T7 sweep (options 1+2) | **round 2: borderline pass** | **`h1pre_512` z-cosine**, chosen on dev (0.70 / 0.65), confirmed on T0: ρ (≤ 5) **0.69–0.72**. Caveats: z-stats peeked (re-measure with fixed stats); likely grid-specific (rides on the coordinate encoding). §12.2 |
-| Slip-detection check (route 1) | next | Offline: score each candidate signal on noisy rollouts against the true slips (AUC, false alarms) |
+| **T7b Choose the monitor signal** (not in the original list) | T7 failed; testing cheap signals before the plan's temporal-distance term (doc §4.3). T8 builds on the winner | Sweep rounds 1–2 done (above). Next: slip-detection check |
+| Slip-detection check (route 1, part of T7b) | **code written, not run** | `slip_check.py`: noisy open-loop rollouts with true slips; scores `phi`, `h1pre_z` (fixed z-stats), `surprise` (critic), `revisits`, and `pos_agent` (reference) by AUC and false alarms |
 | Setup: flag-off check | **cause found, fix to confirm** | Eval envs reset **unseeded**, so under noise each eval differs and training diverges after the first eval (same node: step 5019). Across nodes there's also CPU floating-point drift. Fix: `r_flagoff_check.sbatch` at **noise 0**, on one node. Confirm with `r_flagoff ~/gps-ref ~/gps-ref` → `IDENTICAL`. Blocks T1/T3 until then |
 | T5 `Actor.embed()` | **done** | `checks/check_t5_embed.py` 9/9 on the cluster (`f77142a`) |
 | T4 BFS step distances | **done** | `checks/check_t4_grid_bfs.py` 9/9 on the cluster (`8842476`) |

@@ -305,6 +305,9 @@ newest at the bottom. One line or a few per entry: what, where, why.
     - Consequence for T6/T8: the target head predicts φ = `h3_32`. Using `h1pre_512`
       z-cosine as the monitor's distance would need a head refit in that space, and the
       monitor would compare with cosine.
+  - **Atari note:** standard Atari input is pixel frames (or 128 RAM bytes), with no
+    agent-coordinate encoding. The grid actor computes one (`pos_agent`) from the cell with
+    value 10. So the `h1pre` z-cosine gain most likely does not transfer as-is.
   - The smoke-test command was wrong. `python ... | tail && echo "SMOKE OK"` tests
     `tail`'s exit code, so it printed `SMOKE OK` even when Python crashed (no env
     active). Fixed with `set -o pipefail`. A fresh login shell needs `module load anaconda`
@@ -321,3 +324,47 @@ newest at the bottom. One line or a few per entry: what, where, why.
   - Output in `<run_dir>/bfs_check/`: `pairs.csv`, `steps_vs_l2.png` (one series:
     jittered pairs plus a median line), and `summary.txt` with the recommendation line.
   - *Result:* pending.
+
+## Route 1: slip-detection check
+
+The decision that matters for T8: which signal rises after a real slip and stays quiet otherwise.
+T7's ρ is only a proxy for that.
+
+- `fit_target_head.py`: the head-training loop moved into `train_head(h, e0, e_end, mode,
+  cfg, device)`. Behaviour unchanged. It's shared so every embedding space gets its head
+  fitted the same way.
+- New `slip_check.py` (repo root, same flags as `fit_target_head.py`, plus `--noise`, default
+  0.25 = T0's level):
+  1. Fits a target head (`hidden+start`) in each embedding space, on noise-free rollouts
+     from the train pairs.
+  2. Rolls out **open loop under noise** on the val pairs (bare env, 3 episodes per pair).
+     At each step, ground truth `slipped` = the executed move did not land where the
+     intended move would have (same rule as `step()`; no RNG draw, so the env's noise
+     stream is untouched).
+  3. At every step where the monitor could act (after action t, with actions left),
+     label = **a slip has happened since this plan started** (T3's false-alarm
+     definition, inverted). No guards; this is raw signal quality.
+  4. Scores each signal by ROC AUC and by the false-alarm rate on clean steps at 50% / 80%
+     detection.
+- Signals (higher = replan):
+  - `phi`: d_t − d_0 in φ = `h3_32` space, Euclidean.
+  - `h1pre_z`: the same in `h1pre_512` space, cosine, **z-score statistics fixed from the
+    noise-free train rollouts**. This removes the T7 sweep's per-episode peek.
+  - `pos_agent`: the same in the coordinate encoding. A grid-only reference, not a
+    candidate.
+  - `surprise`: Q(s₀, plan) − [rewards so far + Q(s_t, remaining actions)]. Critic only,
+    no new network, nothing grid-specific. Remaining actions = the raw one-hot rows from
+    t on, padded with EOS, the same shape as the buffer's move-start sub-sequences.
+  - `revisits`: cells re-entered within the current plan (the cycle-stop signal).
+- Plans whose raw tokens don't line up with the executed actions (all-EOS, or a leading EOS
+  that trimming replaced) are excluded, because the critic suffix would be wrong. Counts
+  are printed.
+- Refuses to run if `include_actor_embedding_in_critic_input` is on, since the critic would
+  need the real z.
+- Unit-checked here: AUC is 1.0 for a perfect ranking, 0.0 reversed, 0.5 on ties. FA@TPR
+  behaves as expected. Everything else needs the cluster smoke run.
+- Added signals (user: also try the cosine variants): `phi_cos` (h3_32 cosine), `h1_cos`
+  (h1_512 cosine, sweep round 1 best), `h1_z` (h1_512 z-scored cosine). Each gets its own
+  target head. Pick the winner on the dev checkpoints and confirm on T0, as with the sweep.
+- **Naming:** this step is **T7b: choose the monitor signal**, added to the status table.
+  It sits between T7 (failed) and T8 (builds the monitor on the winner).
