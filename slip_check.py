@@ -186,6 +186,11 @@ def main() -> None:
     out_dir = Path(cfg.out_dir) if cfg.out_dir else run_dir / "slip_check"
     out_dir.mkdir(parents=True, exist_ok=True)
     t_start = time.time()
+
+    def stage(msg: str) -> None:
+        print(f"[{time.time() - t_start:6.0f}s] {msg}", flush=True)
+
+    stage("loading models and the seed-matched split")
     actor, decoder, gpt, _, train_pairs, val_pairs, device = load_models(cfg, run_dir)
     if cfg.include_actor_embedding_in_critic_input:
         raise SystemExit("include_actor_embedding_in_critic_input is not supported here: the "
@@ -202,20 +207,24 @@ def main() -> None:
     critic.eval()
 
     # ---- 1. fit a target head in each embedding space (noise-free, train pairs) ----
+    stage("noise-free rollouts for head fitting")
     fit = collect(cfg, train_pairs, actor, decoder, device)
     print(f"head-fitting rollouts (noise-free, train pairs): {fit['counts']}")
     h_fit = plan_hidden(gpt, fit["z"], fit["plans"])
     for emb in EMBEDDINGS:
+        stage(f"fitting target head: {emb.name}")
         emb.fit_stats(torch.cat([emb.raw(actor, fit["obs0"]), emb.raw(actor, fit["obs_end"])]))
         emb.head = train_head(h_fit, emb(actor, fit["obs0"]), emb(actor, fit["obs_end"]),
                               "hidden+start", cfg, device)
 
     # ---- 2. noisy open-loop rollouts on val pairs ----
+    stage(f"noisy rollouts (noise {cfg.noise})")
     plans = [p for p in noisy_rollouts(cfg, val_pairs, actor, decoder, device) if p["usable"]]
 
     # ---- 3. per-step signals at every step the monitor could act on ----
     eos_row = torch.zeros(cfg.action_space_size + 1, device=device)
     eos_row[cfg.end_of_sequence_token] = 1.0
+    stage(f"computing signals for {len(plans)} plans")
     rows = []
     with torch.no_grad():
         h_all = plan_hidden(gpt, torch.stack([p["z"] for p in plans]), [p["actions"] for p in plans])
@@ -252,6 +261,7 @@ def main() -> None:
                              **{name: float(v[i]) for name, v in sig.items()}})
 
     # ---- 4. score ----
+    stage("scoring")
     labels = np.array([r["slip_so_far"] for r in rows])
     names = [e.name for e in EMBEDDINGS] + ["surprise", "revisits"]
     table = []

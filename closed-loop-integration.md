@@ -368,3 +368,9 @@ T7's ρ is only a proxy for that.
   target head. Pick the winner on the dev checkpoints and confirm on T0, as with the sweep.
 - **Naming:** this step is **T7b: choose the monitor signal**, added to the status table.
   It sits between T7 (failed) and T8 (builds the monitor on the winner).
+- Smoke test on the login node (`6275441`): **killed** (`Terminated`) after the decoder loaded,
+  probably by the login node's watchdog for long or CPU-heavy processes. Output piped to
+  `tail` is block-buffered, so where it stopped wasn't visible.
+  - Added timestamped `stage(...)` prints (flushed) at every phase of `slip_check.py`.
+  - Smoke tests for this script now run as a short job with `python -u`, not on the login
+    node.
