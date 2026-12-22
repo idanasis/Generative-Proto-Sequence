@@ -267,7 +267,8 @@ def main() -> None:
     table = []
     for name in names:
         s = np.array([r[name] for r in rows])
-        table.append((name, auc(s, labels), fpr_at_tpr(s, labels, 0.5), fpr_at_tpr(s, labels, 0.8)))
+        table.append((name, auc(s, labels), fpr_at_tpr(s, labels, 0.5), fpr_at_tpr(s, labels, 0.8),
+                      float(np.mean(s[labels == 1] > 0)), float(np.mean(s[labels == 0] > 0))))
     with open(out_dir / "steps.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
@@ -280,12 +281,14 @@ def main() -> None:
         "",
         "Signal quality (label = a slip has happened since this plan started; higher = replan).",
         "AUC 0.5 = chance, 1.0 = perfect. FA@50/80 = false-alarm rate on clean steps at the",
-        "threshold that catches 50% / 80% of post-slip steps (lower is better).",
-        f"   {'signal':<11}{'AUC':>7}{'FA@50':>8}{'FA@80':>8}",
+        "threshold that catches 50% / 80% of post-slip steps (lower is better). A count like",
+        "revisits may be unable to reach 50% without firing everywhere (FA = 1.0). '>0' = the",
+        "signal's natural threshold (distance grew / value dropped / any revisit): catch / FA.",
+        f"   {'signal':<11}{'AUC':>7}{'FA@50':>8}{'FA@80':>8}{'>0 catch':>10}{'>0 FA':>8}",
     ]
-    lines += [f"   {n:<11}{a:>7.3f}{f50:>8.3f}{f80:>8.3f}"
+    lines += [f"   {n:<11}{a:>7.3f}{f50:>8.3f}{f80:>8.3f}{c0:>10.3f}{fa0:>8.3f}"
               + ("   (grid-only reference)" if n == "pos_agent" else "")
-              for n, a, f50, f80 in sorted(table, key=lambda x: -x[1])]
+              for n, a, f50, f80, c0, fa0 in sorted(table, key=lambda x: -x[1])]
     lines += ["", f"total {time.time() - t_start:.0f}s"]
     summary = "\n".join(lines)
     print(summary)

@@ -374,3 +374,10 @@ T7's ρ is only a proxy for that.
   - Added timestamped `stage(...)` prints (flushed) at every phase of `slip_check.py`.
   - Smoke tests for this script now run as a short job with `python -u`, not on the login
     node.
+- **Smoke test passed** (job 25789275, `6275441`, 3 pairs): all 8 signals produced values,
+  0 plans excluded, 77 monitor steps (28.6% with a slip), **9 s** total. So the login-node
+  kill was the watchdog, not a slow script.
+- Added a column per signal: **catch rate / false-alarm rate at `signal > 0`**, its natural
+  threshold. The FA@50/80 columns can't describe a whole-number signal like `revisits`:
+  reaching 50% detection there means firing at ≥ 0, i.e. everywhere (FA = 1.0), which hides
+  how it does at ≥ 1.
