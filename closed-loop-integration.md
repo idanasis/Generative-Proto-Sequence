@@ -297,6 +297,14 @@ newest at the bottom. One line or a few per entry: what, where, why.
       raw maximum over all 6 checkpoints is optimistic.
     - Output goes to `bfs_sweep2/`, so round 1 is kept.
     - Route 1 (the slip-detection script) still decides; ρ is the proxy.
+  - **Round 2 results** (jobs 25788861–66): winner on dev = **`h1pre_512` z-cosine**
+    (0.696 / 0.649). Unchanged on T0: **0.721, 0.692, 0.691, 0.688**, at the gate. All-pairs
+    0.55–0.76. Caveats: the z-stats were per-episode (a peek; re-measure with fixed stats
+    from rollouts), and the gain likely rides on the coordinate encoding in the input, so
+    it's grid-specific. Full table in `EVIDENCE.md` §12.2.
+    - Consequence for T6/T8: the target head predicts φ = `h3_32`. Using `h1pre_512`
+      z-cosine as the monitor's distance would need a head refit in that space, and the
+      monitor would compare with cosine.
   - The smoke-test command was wrong. `python ... | tail && echo "SMOKE OK"` tests
     `tail`'s exit code, so it printed `SMOKE OK` even when Python crashed (no env
     active). Fixed with `set -o pipefail`. A fresh login shell needs `module load anaconda`

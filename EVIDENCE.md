@@ -1677,6 +1677,30 @@ Jobs 25788541–46. Full tables in `runs/<run>/bfs_sweep/layers.csv`.
   the smoke run).
 - **Cosine beats Euclidean on every readout**, by 0.05–0.15.
 - **Distance information fades with depth** through the learned layers: h1 > h2 > h3 > z.
-- **Verdict: minimal changes (other readouts, cosine) do not fix T7.** The remaining routes
+- **Round-1 verdict: other readouts and cosine alone do not fix T7.** The remaining routes
   are a learned temporal-distance term (plan doc §4.3), or a different signal that doesn't
   need a step-counting embedding (for example critic surprise).
+
+**Sweep, round 2: untrained transforms** (jobs 25788861–66, `runs/<run>/bfs_sweep2/`). Added
+pre-activation readouts (`h<i>pre`) and distances L1, z-Euclid and z-cosine (`z-` = z-score
+each feature dimension over the episode's cells first). **Selection rule: the winner is
+picked on the 2 dev checkpoints only, then confirmed unchanged on the 4 T0 ones.**
+
+| `h1pre_512`, z-cosine | dev | T0 #1 | T0 #2 |
+|---|---|---|---|
+| `room_v1`, ρ ≤ 5 steps / all | 0.696 / 0.688 | 0.721 / 0.747 | 0.692 / 0.757 |
+| `obstacles_25p`, ρ ≤ 5 steps / all | 0.649 / 0.552 | 0.691 / 0.604 | 0.688 / 0.653 |
+
+- **Best learned readout on both dev checkpoints, and it holds on T0: ρ (≤ 5) 0.69–0.72**,
+  right at the ~0.7 gate. That's up from 0.46–0.55 (round 1) and 0.15–0.20 (φ). All-pairs ρ
+  also rises to 0.55–0.76. Both the pre-activation and the z-scoring contribute
+  (`h1_512` z-cosine: 0.63–0.69; `h1pre_512` cosine without z: 0.50–0.65).
+- ⚠ **Probably grid-specific.** `h1pre` is a linear function of the heads' input, which
+  includes the agent's coordinate encoding (`pos_agent`, ρ 0.94). Standardising lets that
+  component show through. That's a legitimate learned layer on the grid, but Atari has no
+  such input, so this is not evidence the approach transfers.
+- ⚠ **The z-score statistics were computed over all cells of each episode.** A real monitor
+  has to fix them once from rollouts. Re-measure with fixed statistics before treating 0.7
+  as reached.
+- `cnn` z-cosine is high locally (0.51–0.68) but ~0 over all pairs, so it's unreliable.
+  `pos_agent` stays the grid-only reference (0.92–0.94).
