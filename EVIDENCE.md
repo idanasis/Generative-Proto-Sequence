@@ -1704,3 +1704,38 @@ picked on the 2 dev checkpoints only, then confirmed unchanged on the 4 T0 ones.
   as reached.
 - `cnn` z-cosine is high locally (0.51–0.68) but ~0 over all pairs, so it's unreliable.
   `pos_agent` stays the grid-only reference (0.92–0.94).
+
+### 12.2b T7b — which signal actually detects a slip? (none of the embedding signals)
+
+T7's ρ is a proxy. `slip_check.py` measures the real question: on **open-loop rollouts under
+noise 0.25** (val pairs, 3 episodes per pair, bare env), does a signal rise after a real
+slip? The label at each step where the monitor could act is "a slip has happened since this
+plan started". Embedding signals are dₜ − d₀ to a target head fitted in each space (T6 code,
+noise-free train rollouts; z-score statistics fixed from those rollouts). Jobs: one per
+checkpoint, ~8–12k monitor steps each, 28–32% of them post-slip.
+
+| signal | AUC: `room_v1` dev / T0 #1 / T0 #2 | AUC: `obstacles_25p` dev / T0 #1 / T0 #2 |
+|---|---|---|
+| `revisits` (cycle signal) | **0.682 / 0.637 / 0.642** | **0.677 / 0.646 / 0.647** |
+| `h1_cos` | 0.575 / 0.499 / 0.545 | 0.542 / 0.540 / 0.542 |
+| `h1_z` | 0.561 / 0.507 / 0.552 | 0.535 / 0.542 / 0.542 |
+| `h1pre_z` (T7 sweep best) | 0.531 / 0.522 / 0.555 | 0.525 / 0.544 / 0.541 |
+| `pos_agent` (exact coordinates) | 0.562 / 0.518 / 0.547 | 0.547 / 0.529 / 0.526 |
+| `phi` (current φ) | 0.520 / 0.486 / 0.507 | 0.495 / 0.487 / 0.500 |
+| `phi_cos` | 0.504 / 0.480 / 0.499 | 0.478 / 0.495 / 0.501 |
+| `surprise` (critic) | 0.519 / 0.510 / 0.492 | 0.528 / 0.517 / 0.502 |
+
+`revisits` at ≥ 1: catches 48–58% of post-slip steps, with 12–29% false alarms on clean steps.
+
+- **Every embedding signal is near chance (AUC 0.48–0.58), including `pos_agent`**, the
+  exact coordinate encoding that counts steps almost perfectly (ρ 0.94). **So the
+  embedding is not the bottleneck**: with this rule, a perfect geometry doesn't catch slips
+  either. The weak link is the **target** (ĝ, whose error is ~1 step's worth on ~3-action
+  plans) and/or the **rule** (dₜ − d₀ against the plan's end, pooled over t).
+- The T7 sweep's gain (`h1pre_z`, ρ 0.7) **does not turn into detection**: 0.52–0.56.
+- **The critic doesn't register slips** (`surprise` 0.49–0.53).
+- **Best signal: `revisits`** (0.64–0.68). It's grid-specific and weak, but the only one
+  clearly above chance.
+- Next diagnostic (no training): oracle targets. ĝ = e(true intended end state) separates
+  head error from rule weakness. A per-step check ‖e(sₜ) − e(ŝₜ)‖ against the intended
+  state at step t is Option B's per-step check with a perfect predictor.

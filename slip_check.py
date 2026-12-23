@@ -27,6 +27,15 @@ with its own target head fitted in that space:
   surprise   Q(s0, plan) - [rewards so far + Q(s_t, remaining actions)]; uses the critic only
   revisits   cells re-entered within the current plan so far (the cycle-stop signal)
 
+Oracle diagnostics, per embedding (not deployable -- they use the noise-free intended path,
+computed with step()'s own rule from the plan's start cell):
+  <emb>@end*   the end-state rule with g_hat replaced by e(true intended end state)
+               -> if this is high and <emb> is not, the TARGET HEAD is the bottleneck
+  <emb>@step*  ||e(s_t) - e(intended state at step t)||, a per-step check (Option B's rule,
+               perfect predictor) -> if only this is high, the END-STATE RULE is the
+               bottleneck; if this is low too, the embedding can't see a 1-cell slip
+  pos_agent@step* is a built-in sanity check: it should be near-perfect.
+
 Raw signal quality only: no warm-up / margin / debounce guards (those are T3/T8).
 
     python slip_check.py --run_dir runs/<run> --obstacle_map 16x16_room_v1 <same flags as fit_target_head.py>
@@ -104,12 +113,24 @@ EMBEDDINGS = [
 
 
 # ---------------------------------------------------------------- noisy rollouts
-def intended_cell(env, action: int) -> tuple:
-    """Where `action` would move the agent with no noise: SimpleGridEnv.step's own rule."""
-    r, c = env.agent_xy
+def intended_cell(env, action: int, frm: tuple | None = None) -> tuple:
+    """Where `action` would move the agent from `frm` (default: its current cell) with no
+    noise: SimpleGridEnv.step's own rule. Pure arithmetic, no RNG draw."""
+    r, c = env.agent_xy if frm is None else frm
     dr, dc = env.MOVES[action]
     tr, tc = r + dr, c + dc
     return (tr, tc) if env.is_in_bounds(tr, tc) and env.is_free(tr, tc) else (r, c)
+
+
+def obs_with_agent_at(env, cell: tuple) -> np.ndarray:
+    """The observation this episode would show with the agent on `cell` (start and goal
+    unchanged). Restores the agent's real position; no step, no RNG draw."""
+    real = env.agent_xy
+    env.agent_xy = cell
+    try:
+        return to_obs(env)
+    finally:
+        env.agent_xy = real
 
 
 @torch.no_grad()
@@ -137,8 +158,15 @@ def noisy_rollouts(cfg: SlipConfig, pairs, actor, decoder, device) -> list[dict]
                        "usable": not (invalid or leading_eos)}
                 skipped["invalid_all_eos"] += int(invalid)
                 skipped["leading_eos"] += int(leading_eos and not invalid)
+                # The plan's intended path from its start cell, ignoring noise. For the oracle
+                # diagnostics: ideal_obs[t-1] = where the agent should be after action t,
+                # ideal_end_obs = where the whole plan should end.
+                ideal = env.agent_xy
+                rec["ideal_obs"] = []
                 for a in actions:
                     want = intended_cell(env, a)
+                    ideal = intended_cell(env, a, frm=ideal)
+                    rec["ideal_obs"].append(obs_with_agent_at(env, ideal))
                     _, reward, done, _, _ = env.step(a)
                     steps += 1
                     rec["obs"].append(to_obs(env))
@@ -147,6 +175,9 @@ def noisy_rollouts(cfg: SlipConfig, pairs, actor, decoder, device) -> list[dict]
                     rec["cells"].append(env.agent_xy)
                     if done or steps >= cfg.max_episode_steps:
                         break
+                for a in actions[len(rec["obs"]):]:  # finish the intended path if cut short
+                    ideal = intended_cell(env, a, frm=ideal)
+                rec["ideal_end_obs"] = obs_with_agent_at(env, ideal)
                 plans.append(rec)
     print(f"noisy rollouts: {len(plans)} plans; excluded from scoring: {skipped} "
           "(raw tokens don't line up with the executed actions, so the critic suffix would be wrong)")
@@ -235,12 +266,20 @@ def main() -> None:
                 continue
             obs0 = torch.tensor(rec["obs0"][None], dtype=torch.float32, device=device)
             obs_t = torch.tensor(np.stack([rec["obs"][t - 1] for t in ts]), dtype=torch.float32, device=device)
+            ideal_t = torch.tensor(np.stack([rec["ideal_obs"][t - 1] for t in ts]), dtype=torch.float32, device=device)
+            ideal_end = torch.tensor(rec["ideal_end_obs"][None], dtype=torch.float32, device=device)
             sig = {}
             for emb in EMBEDDINGS:
-                e0 = emb(actor, obs0)
+                e0, e_t = emb(actor, obs0), emb(actor, obs_t)
                 g_hat = emb.head(h_all[k:k + 1], e0)
-                d0 = emb.dist(e0, g_hat)
-                sig[emb.name] = (emb.dist(emb(actor, obs_t), g_hat) - d0).cpu().numpy()
+                sig[emb.name] = (emb.dist(e_t, g_hat) - emb.dist(e0, g_hat)).cpu().numpy()
+                # Oracle 1: same end-state rule, but the TRUE intended end replaces the head's
+                # guess -> isolates target-head error from the rule.
+                g_true = emb(actor, ideal_end)
+                sig[f"{emb.name}@end*"] = (emb.dist(e_t, g_true) - emb.dist(e0, g_true)).cpu().numpy()
+                # Oracle 2: per-step check against where the agent should be NOW (Option B's
+                # rule with a perfect predictor) -> can this embedding see the slip at all?
+                sig[f"{emb.name}@step*"] = emb.dist(e_t, emb(actor, ideal_t)).cpu().numpy()
             dummy = torch.zeros(1, 1, cfg.actor_n_output_channels, device=device)
             q0 = critic(obs0, dummy, rec["one_hot"].flatten()[None]).item()
             suffixes = torch.stack([critic_inputs(rec, t, cfg, eos_row) for t in ts])
@@ -263,7 +302,8 @@ def main() -> None:
     # ---- 4. score ----
     stage("scoring")
     labels = np.array([r["slip_so_far"] for r in rows])
-    names = [e.name for e in EMBEDDINGS] + ["surprise", "revisits"]
+    names = [n for e in EMBEDDINGS for n in (e.name, f"{e.name}@end*", f"{e.name}@step*")] \
+        + ["surprise", "revisits"]
     table = []
     for name in names:
         s = np.array([r[name] for r in rows])
@@ -284,10 +324,13 @@ def main() -> None:
         "threshold that catches 50% / 80% of post-slip steps (lower is better). A count like",
         "revisits may be unable to reach 50% without firing everywhere (FA = 1.0). '>0' = the",
         "signal's natural threshold (distance grew / value dropped / any revisit): catch / FA.",
-        f"   {'signal':<11}{'AUC':>7}{'FA@50':>8}{'FA@80':>8}{'>0 catch':>10}{'>0 FA':>8}",
+        "@end* = oracle end target (true intended end instead of the head's guess);",
+        "@step* = per-step check against the true intended state at this step (Option B's rule,",
+        "perfect predictor). Oracles are diagnostics, not deployable signals.",
+        f"   {'signal':<16}{'AUC':>7}{'FA@50':>8}{'FA@80':>8}{'>0 catch':>10}{'>0 FA':>8}",
     ]
-    lines += [f"   {n:<11}{a:>7.3f}{f50:>8.3f}{f80:>8.3f}{c0:>10.3f}{fa0:>8.3f}"
-              + ("   (grid-only reference)" if n == "pos_agent" else "")
+    lines += [f"   {n:<16}{a:>7.3f}{f50:>8.3f}{f80:>8.3f}{c0:>10.3f}{fa0:>8.3f}"
+              + ("   (grid-only reference)" if n.startswith("pos_agent") else "")
               for n, a, f50, f80, c0, fa0 in sorted(table, key=lambda x: -x[1])]
     lines += ["", f"total {time.time() - t_start:.0f}s"]
     summary = "\n".join(lines)

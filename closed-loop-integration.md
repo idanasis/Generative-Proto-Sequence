@@ -381,3 +381,26 @@ T7's ρ is only a proxy for that.
   threshold. The FA@50/80 columns can't describe a whole-number signal like `revisits`:
   reaching 50% detection there means firing at ≥ 0, i.e. everywhere (FA = 1.0), which hides
   how it does at ≥ 1.
+- **Full run, 6 checkpoints: no embedding signal detects slips** (AUC 0.48–0.58), **including
+  `pos_agent`** (exact coordinates). So the embedding isn't the bottleneck; the target head
+  and/or the dₜ − d₀ end-state rule is. Best: `revisits` 0.64–0.68. `surprise` at chance.
+  Table in `EVIDENCE.md` §12.2b.
+- Proposed next (not built): an **oracle-target diagnostic** in `slip_check.py`.
+  - ĝ = e(the plan's true intended end state) separates head error from rule weakness.
+  - ‖e(sₜ) − e(ŝₜ)‖ against the intended state at step t is Option B's per-step check with
+    a perfect predictor.
+  - Intended states come from chaining `intended_cell`. No training.
+- **Oracle diagnostic built** (user: yes), in `slip_check.py`:
+  - Rollouts now also record the plan's **intended path**: `intended_cell(env, a, frm=ideal)`
+    is chained from the plan's start cell with `step()`'s own rule (no RNG draw).
+    `obs_with_agent_at()` renders each intended cell into this episode's observation (start
+    and goal unchanged, real position restored). If the episode ends mid-plan, the intended
+    path is still finished to the plan's end.
+  - Two signals per embedding: `<emb>@end*` (end-state rule with ĝ = e(true intended end))
+    and `<emb>@step*` (‖e(sₜ) − e(intended state at t)‖, Option B's per-step rule with a
+    perfect predictor). Not deployable; they say where the bottleneck is.
+  - Built-in sanity check: `pos_agent@step*` should be near-perfect, since it is > 0 exactly
+    when the actual cell differs from the intended one.
+  - How to read it: `@end*` high → target head is the bottleneck. Only `@step*` high →
+    the end-state rule can't work on ~3-action plans; go per-step (Option B). Both low →
+    the embedding can't see a 1-cell slip; the temporal-distance term (§4.3) is needed.
