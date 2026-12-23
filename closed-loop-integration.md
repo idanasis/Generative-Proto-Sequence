@@ -717,3 +717,6 @@ Deterministic / stochastic pass:
   - `r2_train_monitor.sbatch embedding` enabled: w0/d1, margin 1·m1.
   - Check: `checks/check_t10d_online_head.py` (loss drops, m1 > 0, never fires before
     ready, fires after, head saved).
+- check_t3b first run (25838763) crashed in Config: total_steps_e (1000) > total_timesteps
+  (800). Fixed: 1,000 steps (updates start only after learning_starts = 1000, so still none).
+  The T10d check's settings (1500 / 300 / 300) already satisfy the rule.

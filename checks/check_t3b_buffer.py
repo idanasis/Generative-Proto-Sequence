@@ -2,7 +2,7 @@
 
     python -u checks/check_t3b_buffer.py          (cluster, gps_env; ~minutes on CPU)
 
-Two tiny training runs (800 steps, no gradient updates: learning_starts > total_timesteps, so
+Two tiny training runs (1000 steps, no gradient updates: updates start after learning_starts = 1000, so
 every plan is an exploration plan of mixed length) record every replay-buffer push:
 
   1. monitor OFF     -- control: some pushes hold > 3 actions (plans longer than 3 exist), so
@@ -40,7 +40,7 @@ BASE = [
     "--n_proto_plan_candidates", "1", "--start_level", "1", "--max_level", "14",
     "--train_dataset_size", "20", "--train_eval_dataset_size", "5",
     "--val_dataset_size", "5", "--test_dataset_size", "5",
-    "--total_timesteps", "800", "--learning_starts", "1000", "--total_steps_e", "1000",
+    "--total_timesteps", "1000", "--learning_starts", "1000", "--total_steps_e", "1000",
     # val_eval_freq -1: train() then saves the models at the end, which its final test eval loads
     "--val_eval_freq", "-1", "--train_eval_freq", "100000",
     "--eval_test_dataset_during_training_freq", "-1",
