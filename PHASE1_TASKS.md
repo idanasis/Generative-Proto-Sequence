@@ -62,7 +62,7 @@ added and decided along the way is logged in
 | T1 `slipped` flag + counts | **done** (flag-off run still to do): check 15/15; end-to-end eval slips 8.8–9.2/ep at noise 0.25, 0.0 at noise 0 | Env info `slipped`/`intended_action`/`actual_action`, no RNG draw; eval slips and cycle stops per episode, training `charts/episodic_slips`. `checks/check_t1_slipped.py`. New log lines only |
 | T3 Monitor scaffold | **part A written** (eval loop): `monitor.py` with pluggable signals (`every_k`, `oracle_slip`, `revisits`; T8 registers learned ones), guards, replan/false-alarm counts. Logic check 19/19. **Part B** (training loop + buffer fix) before T10 |
 | T8 `embedding_a` monitor | **runs; done-when half met** (100-pair check): with the plan's guards (warm-up 2, debounce 2) it barely fires (0.21/ep under noise vs ~9 slips), because ~3.3-action plans leave no window. T9's warm-up 0 / debounce 1 cell is the real test | Option A signal in T3's scaffold: d = ‖φ(s) − ĝ‖, ĝ from the T6 head; `--replan_monitor embedding_a --target_head_path ... --replan_margin m1` |
-| T9 Eval-time closed loop | not started | blocked on T0 checkpoints |
+| T9 Eval-time closed loop | **sbatch written, not run** | `sbatch/r1_eval_monitor.sbatch <map> <run>`: 10 arms (open loop, every_k=1, embedding_a × m{1,2}·m1 × warm-up{0,2} × debounce{1,2}), 1,000 test pairs, noise 0.25, one job per T0 checkpoint |
 | T10 Train with monitor | not started | |
 | T11 Write-up | not started | |
 

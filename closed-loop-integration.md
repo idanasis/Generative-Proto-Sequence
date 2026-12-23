@@ -614,3 +614,22 @@ Deterministic / stochastic pass:
   under noise), with alternatives noted; the `min_lengths_per_head` claim is still to
   verify. Coordination: the other session should not use §12.3 (reserved for T9); suggest
   §12.1b.
+
+## T9: eval-time closed loop on the T0 checkpoints
+
+- `sbatch/r1_eval_monitor.sbatch <map> <run_name>`: one GPU job per T0 checkpoint, **10
+  arms** run in sequence through `eval_checkpoint.py`, full **1,000-pair** test set, noise
+  0.25. The arms:
+  - `open_loop` (must match T0 within noise);
+  - `every_k1` (replan every action, the reference);
+  - `embA_m{1,2}_w{0,2}_d{1,2}`: margin m1 or 2·m1 (m1 read from the checkpoint's
+    `bfs_check/summary.txt`) × warm-up 0/2 × debounce 1/2.
+- No oracle arm (decision). Prerequisites are checked at start (actor, critic,
+  `target_head.pt`, T7 summary); the job exits with an error if one is missing.
+- The log has one `=== ARM ... ===` block per arm, then an **R1 SUMMARY** table (stochastic
+  pass): ASR, SGF, PER, plan length, replans and false alarms per finished episode, slips.
+  The parser was dry-run on a fake log.
+- Judge on SGF / PER; ASR as "not degraded"; a map's two seeds always as a pair. → `EVIDENCE.md`
+  §12.3.
+- Known cost: `eval_test_dataset` records videos for the test eval (hardcoded), so each arm
+  also writes videos. Accepted; not worth a code change.
