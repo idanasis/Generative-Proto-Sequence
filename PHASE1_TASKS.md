@@ -54,16 +54,16 @@ added and decided along the way is logged in
 | T7 sweep (options 1+2) | **round 2: borderline pass** | **`h1pre_512` z-cosine**, chosen on dev (0.70 / 0.65), confirmed on T0: ρ (≤ 5) **0.69–0.72**. Caveats: z-stats peeked (re-measure with fixed stats); likely grid-specific (rides on the coordinate encoding). §12.2 |
 | **T7b Choose the monitor signal** (not in the original list) | T7 failed; testing cheap signals before the plan's temporal-distance term (doc §4.3). T8 builds on the winner | Sweep rounds 1–2 done (above). Next: slip-detection check |
 | Slip-detection check (route 1, part of T7b) | **done: no embedding signal detects slips** | AUC 0.48–0.58 for every embedding, **including exact coordinates** → the embedding isn't the bottleneck; the target/rule is. Best: `revisits` 0.64–0.68. Critic surprise at chance. `EVIDENCE.md` §12.2b. **Oracle diagnostic written, not run** (`@end*`, `@step*` per embedding) |
-| Setup: flag-off check | **done: reproduces exactly** at noise 0 on one node (25788465). Only timing lines differed; the filter now ignores them. **T1/T3 unblocked** | Eval envs reset **unseeded**, so under noise each eval differs and training diverges after the first eval (same node: step 5019). Across nodes there's also CPU floating-point drift. Fix: `r_flagoff_check.sbatch` at **noise 0**, on one node. Confirm with `r_flagoff ~/gps-ref ~/gps-ref` → `IDENTICAL`. Blocks T1/T3 until then |
+| Setup: flag-off check | **done: reproduces exactly** at noise 0 on one node (25788465). **T5/T4/T6/T7 code (`8ad997d`) vs `11f00f7`: IDENTICAL** (25819507, 421 lines). Only timing lines differed; the filter now ignores them. **T1/T3 unblocked** | Eval envs reset **unseeded**, so under noise each eval differs and training diverges after the first eval (same node: step 5019). Across nodes there's also CPU floating-point drift. Fix: `r_flagoff_check.sbatch` at **noise 0**, on one node. Confirm with `r_flagoff ~/gps-ref ~/gps-ref` → `IDENTICAL`. Blocks T1/T3 until then |
 | T5 `Actor.embed()` | **done** | `checks/check_t5_embed.py` 9/9 on the cluster (`f77142a`) |
 | T4 BFS step distances | **done** | `checks/check_t4_grid_bfs.py` 9/9 on the cluster (`8842476`) |
 | T6 Target head | **done (dev checkpoints)**: `room_v1` passes; `obstacles_25p` passes on MSE only | Held-out MSE 0.53× / 0.63× the φ(s₀) baseline; `hidden+start` kept on both. `EVIDENCE.md` §12.2. Heads in `runs/<dev run>/target_head.pt` | `checks/check_t6_target_head.py` 12/12 (`5658931`). Two startup crashes fixed (25668189/90, 25668328/29). Smoke test on 3 pairs passed (`96a1a78`) |
 | T7 BFS check (decision point) | **done: gate FAILS on both maps** (25677196 / 25677197) | Spearman (≤ 5 steps) **0.20** `room_v1`, **0.16** `obstacles_25p`, against ≥ 0.7. One step ≈ half the distance range, and target error ≈ 1.1–1.2 × m1. Per the rule: temporal-distance task (doc 4.3) before T8. **Decision: try minimal changes first**: `bfs_check.py --sweep` (every actor layer × euclid/cosine). `EVIDENCE.md` §12.2 |
-| T1 `slipped` flag + counts | **done** (flag-off run still to do): check 15/15; end-to-end eval slips 8.8–9.2/ep at noise 0.25, 0.0 at noise 0 | Env info `slipped`/`intended_action`/`actual_action`, no RNG draw; eval slips and cycle stops per episode, training `charts/episodic_slips`. `checks/check_t1_slipped.py`. New log lines only |
-| T3 Monitor scaffold | **part A written** (eval loop): `monitor.py` with pluggable signals (`every_k`, `oracle_slip`, `revisits`; T8 registers learned ones), guards, replan/false-alarm counts. Logic check 19/19. **Part B** (training loop + buffer fix) before T10 |
+| T1 `slipped` flag + counts | **done** (flag-off check for T1+T3+T8, 25823182, pending): check 15/15; end-to-end eval slips 8.8–9.2/ep at noise 0.25, 0.0 at noise 0 | Env info `slipped`/`intended_action`/`actual_action`, no RNG draw; eval slips and cycle stops per episode, training `charts/episodic_slips`. `checks/check_t1_slipped.py`. New log lines only |
+| T3 Monitor scaffold | **part A done** (eval loop): `monitor.py` with pluggable signals (`every_k`, `oracle_slip`, `revisits`; T8 registers learned ones), guards, replan/false-alarm counts. Logic check 19/19. **Part B written, not run** (= T10a/T10b): training-loop hook + both buffer fixes; `checks/check_t3b_buffer.py` |
 | T8 `embedding_a` monitor | **runs; done-when half met** (100-pair check): with the plan's guards (warm-up 2, debounce 2) it barely fires (0.21/ep under noise vs ~9 slips), because ~3.3-action plans leave no window. T9's warm-up 0 / debounce 1 cell is the real test | Option A signal in T3's scaffold: d = ‖φ(s) − ĝ‖, ĝ from the T6 head; `--replan_monitor embedding_a --target_head_path ... --replan_margin m1` |
-| T9 Eval-time closed loop | **done: no gain** (25823178–81 + 25832652–55, 4 ckpts × 10 arms, 1,000 pairs) | Open loop reproduces T0. **embedding_a: ASR Δ +0.004 mean over 32 cells (noise), SGF +≈1 per replan, PER flat, false-alarm share ≥ chance** → no slip detection. **every_k1 lowers ASR on all 4 (−0.05 mean)**, SGF ×2.6. Plan length unchanged (as predicted). `EVIDENCE.md` §12.3. Open question: would a *correct* detector help at eval time? → one oracle arm (`oracle_w0_d1`, opt-in, diagnostic) |
-| T10 Train with monitor | not started | |
+| T9 Eval-time closed loop | **done: no gain** (25823178–81 + 25832652–55, 4 ckpts × 10 arms, 1,000 pairs) | Open loop reproduces T0. **embedding_a: ASR Δ +0.004 mean over 32 cells (noise), SGF +≈1 per replan, PER flat, false-alarm share ≥ chance** → no slip detection. **every_k1 lowers ASR on all 4 (−0.05 mean)**, SGF ×2.6. Plan length unchanged (as predicted). `EVIDENCE.md` §12.3. **Oracle arm (perfect slip detector, diagnostic): ASR +0.008 mean, FA 0, SGF +1.8 → no detector can help at eval time on these checkpoints** (25838063–66) |
+| T10 Train with monitor | **T10a+b written, not run**; T10c–f to do | Decision (2026-12-23, after T9's oracle arm): train twice, with the **oracle** (upper bound, diagnostic) and with **embedding_a** (the real signal). Sub-tasks T10a–f below |
 | T11 Write-up | not started | |
 
 ---
@@ -300,6 +300,50 @@ ASR rise over open loop, and what does it cost in SGF and false alarms?
 ## T10 — Train with the monitor on
 
 **Goal.** Closed loop during training too, since the buffer then sees cut plans (T3 step 4).
+
+**Why now, and why two monitors (decision 2026-12-23).** T9 showed that no detector, not even
+the oracle, helps a policy *trained* open loop (`EVIDENCE.md` §12.3). What's left for closed
+loop to change is the policy. Two runs answer it:
+- **oracle** (`oracle_slip`): the upper bound. Does training with perfect replanning change
+  plan length, SGF or ASR? Diagnostic, not a baseline (the oracle decision stands; this is
+  the second, deliberate use, approved by the user).
+- **embedding_a**: the real Option A signal. Expected close to random cuts, since it detects
+  nothing (T7b, T9).
+Reading the pair: oracle helps and embedding doesn't → detection is the bottleneck (work on
+the signal / Option B). Neither helps → closed loop doesn't pay in this regime. Both alike
+→ the effect is from cutting, not detecting (a random-cut control would then be needed).
+
+**Sub-tasks.**
+- **T10a — training-loop hook** (= T3 step 3, training half). `train()` builds
+  `train_monitor = make_monitor(cfg, ...)` (None when off). Each plan calls `start`; after
+  each action that doesn't end the episode, `should_replan` may set `plan_cut`, which ends
+  the plan; the outer loop then plans again. Same flag as eval (`--replan_monitor`), so the
+  val/train/test evals of the run use the same monitor. Logs `charts/episodic_replans`.
+- **T10b — buffer fix for cut plans** (= T3 step 4, both writes). The full-plan push stores
+  only the executed prefix, padded with EOS, with the prefix's own latent; skipped when the
+  end-point push already stored that exact prefix on the cut step. The start-point
+  sub-sequences slice `[start:n_exec]`. Check: `checks/check_t3b_buffer.py` (every_k=3 →
+  no push holds > 3 actions; control run with the monitor off shows the check can fail).
+  Then a flag-off check against `~/gps-ref`.
+- **T10c — `sbatch/r2_train_monitor.sbatch <map> <monitor>`**: T0's exact config
+  (`r0_openloop_noise.sbatch`, noise 0.25, lr 1e-4, 1M steps, 100 pairs) + the monitor.
+  Guards w0/d1 (the only setting with a window on ~3-action plans, T8/T9). Two seeds per
+  map, `--no-torch_deterministic`.
+- **T10d — online target head for embedding_a.** The actor (and φ) change during training,
+  so a head fitted once goes stale. Train it online: one MSE step per replay batch, input
+  decoder hidden(z, stored actions) + φ(s), target φ(next state), stop-gradient into the
+  actor. The margin follows φ's scale: m1 re-estimated from each batch's one-step
+  transitions (running average). Until T10d exists, `train()` refuses `embedding_a`.
+- **T10e — run**: 4 oracle jobs (after T10a/b checks pass), then 4 embedding_a jobs.
+- **T10f — evaluate** each trained checkpoint with its monitor on (the run's own test) and
+  off (`eval_checkpoint.py --replan_monitor off`): did training change the *policy*, or only
+  the evaluation? Compare with T0 (§12.1) and T9 (§12.3) in `EVIDENCE.md` §12.4: ASR, SGF,
+  PER, **plan length** (the prediction below), replans and false alarms.
+
+**Known, left as is:** when an *episode* ends mid-plan (goal or step limit), the existing
+code also stores the whole plan, including actions that never ran. That's `main`'s behaviour
+in every run so far, and changing it would break the flag-off check. Only monitor cuts are
+fixed.
 
 **Do.** `sbatch/r2_train_monitor.sbatch`: same as T0 with noise 0.1 plus `embedding_a`, using
 the best margin and guards from T9. The target head is fitted at the start from the frozen

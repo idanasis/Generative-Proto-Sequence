@@ -86,6 +86,21 @@ using them — the defaults reproduce historical runs bit-for-bit, which is deli
 
 ## Cluster
 
-`QOSMaxGRESPerUser` = 5 concurrent GPU jobs; extras queue as `PD`. A **queued** job runs
-against whatever is checked out when it *starts*, not when it was submitted — check
-`squeue --me` before switching branches on the cluster. Running jobs are unaffected.
+**Check the GPU cap before planning a batch — it moves.** 3 as of 2026-12-23; it was ≥4 on
+2026-12-20 (jobs 25678106–109 all ran concurrently) and this file said 5 before that. Nobody
+is notified when it changes and Slurm keeps no user-visible history, so treat any number
+written here as stale. The cap is `gres/gpu` on the **`gpu-part` partition QOS** —
+*not* on the job's own QOS (`normal`, which sets no limit), which is why `scontrol show job`
+looks innocent. Scripts say `--partition=main` and Slurm reroutes them to `gpu` ("GPU
+Parameter Set ! Using GPU Partition"), which is how that QOS applies. Extras queue as `PD`
+with reason `QOSMaxGRESPerUser`. Authoritative check:
+
+```bash
+sacctmgr -n show qos format=name%20,maxtresperuser%40
+```
+
+A **queued** job runs against whatever is checked out when it *starts*, not when it was
+submitted — check `squeue --me` before switching branches or committing on the cluster.
+Running jobs are unaffected. The 3-GPU cap makes this sharper than it used to be: a 4-arm
+comparison lands in two waves, so the late arm can read newer code than its siblings unless
+the checkout is frozen until every arm is `R`.

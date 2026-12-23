@@ -535,6 +535,30 @@ def count_slips(infos: dict) -> int:
     return n
 
 
+def sub_plan_embedding(actions: torch.Tensor, cfg: "Config", decoder, cache: dict, device) -> torch.Tensor:
+    """Critic-input latent for a stored (sub-)plan -- the same computation the sub-sequence
+    buffer pushes in train() do inline. Phase 1 (T3 part B) uses it for plans the monitor cut."""
+    emb = torch.empty((cfg.n_proto_plan_candidates, cfg.actor_n_output_channels), device=device)
+    if cfg.include_actor_embedding_in_critic_input:
+        flat = actions.flatten()
+        key = tuple(flat.tolist())
+        if key not in cache:
+            _, _, _, _, z = decoder.model.forward(flat.unsqueeze(0), get_z=True)
+            cache[key] = z.detach()
+        emb = cache[key]
+        if cfg.n_proto_plan_candidates > 1:
+            emb = emb.repeat(cfg.n_proto_plan_candidates, 1)
+    return emb
+
+
+def cut_plan_actions(action_to_store: torch.Tensor, start: int, n_exec: int, cfg: "Config",
+                     padding_tensors: dict) -> torch.Tensor:
+    """Actions start..n_exec-1 of a plan the monitor cut after n_exec actions, padded with EOS
+    to the full length -- only actions that actually ran (Phase 1, T3 part B)."""
+    pad = cfg.n_actions_in_seq - (n_exec - start)
+    return torch.concat((action_to_store[start:n_exec], padding_tensors[pad]))
+
+
 @torch.no_grad()
 def eval_model(
     cfg: Config,
@@ -1849,6 +1873,13 @@ def train(cfg: Config, run_name: str, writer: SummaryWriter, log_dir: str):
     rb = ReplayMemory(capacity=cfg.buffer_size)
     start_time = time.time()
 
+    # Phase 1 (T3 part B): the replanning monitor in training rollouts (None when off, so no
+    # code path below changes). embedding_a needs a target head that follows the changing
+    # actor (T10d) -- not written yet.
+    if cfg.replan_monitor == "embedding_a":
+        raise NotImplementedError("replan_monitor embedding_a in training needs the online target head (T10d)")
+    train_monitor = make_monitor(cfg, actor=actor_network, decoder=decoder, device=device)
+
     continue_training = True
     model_path = f"runs/{run_name}/{cfg.exp_name}.model"
     prefix, suffix = model_path.rsplit('/', 1)
@@ -1914,6 +1945,7 @@ def train(cfg: Config, run_name: str, writer: SummaryWriter, log_dir: str):
     episode_reward = 0
     episode_steps = 0
     episode_slips = 0  # Phase 1 (T1)
+    episode_replans = 0  # Phase 1 (T3 part B)
 
     while global_step < cfg.total_timesteps:
         # ALGO LOGIC: put action logic here
@@ -1964,6 +1996,14 @@ def train(cfg: Config, run_name: str, writer: SummaryWriter, log_dir: str):
         current_action_idx = 0
         done = False
 
+        # Phase 1 (T3 part B): plan_cut ends the plan early; the outer loop then plans again
+        # from the current state, as after any finished plan.
+        plan_cut = False
+        end_point_pushed_idx = -1  # last step whose executed prefix the end-point push stored
+        if train_monitor is not None:
+            train_monitor.start(action_sequence.tolist(),
+                                {"agent_xy": tuple(envs.envs[0].unwrapped.agent_xy), "obs": obs})
+
         episode_decoder_generations += 1
         all_actions.append(action_sequence)
 
@@ -1976,12 +2016,13 @@ def train(cfg: Config, run_name: str, writer: SummaryWriter, log_dir: str):
             # Note: We'll apply this penalty when we execute steps
 
         # Process each action in the sequence individually
-        while current_action_idx < len(action_sequence.tolist()) and not done:
+        while current_action_idx < len(action_sequence.tolist()) and not done and not plan_cut:
             current_action = action_sequence[current_action_idx]
 
             # Execute a single step in the environment
             next_obs, reward, termination, truncation, infos = envs.step(np.array([current_action.cpu()]))
-            episode_slips += count_slips(infos)  # Phase 1 (T1)
+            step_slips = count_slips(infos)
+            episode_slips += step_slips  # Phase 1 (T1)
 
             # Apply penalty for invalid actions if this is the first step
             if current_action_idx == 0 and is_invalid_action:
@@ -2000,6 +2041,14 @@ def train(cfg: Config, run_name: str, writer: SummaryWriter, log_dir: str):
 
             # Check if this step ends the episode
             done = termination[0] or truncation[0]
+
+            # Phase 1 (T3 part B): cut the plan here? The rest of this iteration (buffer
+            # pushes, updates, logging) runs as usual; the loop condition then stops the plan.
+            if train_monitor is not None and not done:
+                plan_cut = train_monitor.should_replan(
+                    {"agent_xy": tuple(envs.envs[0].unwrapped.agent_xy), "slipped": step_slips > 0,
+                     "obs": next_obs}, current_action_idx + 1)
+                episode_replans += int(plan_cut)
 
             # Process buffer updates for this step
             current_obs_tensor = torch.tensor(sequence_obs[-2], dtype=torch.float32, device=device)
@@ -2072,6 +2121,7 @@ def train(cfg: Config, run_name: str, writer: SummaryWriter, log_dir: str):
 
                 # Calculate cumulative reward for the sub-sequence
                 cum_reward = sum(sequence_rewards[:current_action_idx + 1])
+                end_point_pushed_idx = current_action_idx  # Phase 1 (T3 part B)
 
                 # Push to buffer
                 rb.push(
@@ -2654,6 +2704,8 @@ def train(cfg: Config, run_name: str, writer: SummaryWriter, log_dir: str):
                 # Phase 1 (T1): tensorboard only -- the global_step print above is left as is,
                 # because the flag-off check compares it line for line.
                 writer.add_scalar("charts/episodic_slips", episode_slips, global_step)
+                if train_monitor is not None:  # Phase 1 (T3 part B)
+                    writer.add_scalar("charts/episodic_replans", episode_replans, global_step)
 
                 # Verbose logging if configured
                 if not exploration and global_step - verbose_last_global_step > cfg.verbose_steps_interval and episode_steps < 30:
@@ -2676,6 +2728,7 @@ def train(cfg: Config, run_name: str, writer: SummaryWriter, log_dir: str):
                 episode_steps = 0
                 episode_decoder_generations = 0
                 episode_slips = 0  # Phase 1 (T1)
+                episode_replans = 0  # Phase 1 (T3 part B)
                 all_actions = []
 
                 # Reset environment
@@ -2698,15 +2751,30 @@ def train(cfg: Config, run_name: str, writer: SummaryWriter, log_dir: str):
             # Get termination status from the last step
             is_terminated = len(sequence_terminations) > 0 and sequence_terminations[-1]
 
-            # Add the full sequence transition to buffer
-            rb.push(
-                original_obs_tensor,
-                final_obs_tensor,
-                action_to_store,
-                np.array([total_reward]),
-                np.array([is_terminated]),
-                actor_proto_plan_emb.squeeze(0)
-            )
+            # Phase 1 (T3 part B): a plan the monitor cut stores only the n_exec actions that
+            # ran, with their own latent -- not the plan that was meant. If the end-point push
+            # already stored exactly this prefix on the cut step, don't store it twice.
+            n_exec = len(sequence_obs) - 1
+            if not plan_cut:
+                # Add the full sequence transition to buffer
+                rb.push(
+                    original_obs_tensor,
+                    final_obs_tensor,
+                    action_to_store,
+                    np.array([total_reward]),
+                    np.array([is_terminated]),
+                    actor_proto_plan_emb.squeeze(0)
+                )
+            elif end_point_pushed_idx != n_exec - 1:
+                executed_actions = cut_plan_actions(action_to_store, 0, n_exec, cfg, padding_tensors)
+                rb.push(
+                    original_obs_tensor,
+                    final_obs_tensor,
+                    executed_actions,
+                    np.array([total_reward]),
+                    np.array([is_terminated]),
+                    sub_plan_embedding(executed_actions, cfg, decoder, sequence_to_embedding, device)
+                )
 
             # Now handle sub-sequences with moving start point - we do this at the end
             # of the sequence when we have all rewards
@@ -2721,6 +2789,9 @@ def train(cfg: Config, run_name: str, writer: SummaryWriter, log_dir: str):
 
                     # Concat the sub-sequence and padding
                     sub_sequence_actions = torch.cat([sub_seq_actions, padding_tensors[pad_length]], dim=0)
+                    if plan_cut:  # Phase 1 (T3 part B): only the actions that ran
+                        sub_sequence_actions = cut_plan_actions(action_to_store, start_index, n_exec, cfg,
+                                                                padding_tensors)
 
                     # Get the observation at start_index
                     start_obs_tensor = torch.tensor(sequence_obs[start_index], device=device, dtype=torch.float32)

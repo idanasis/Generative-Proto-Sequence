@@ -664,3 +664,30 @@ Deterministic / stochastic pass:
   not a baseline.
 - The flag-off verdict lines weren't in the `tail -n 6` (the script ends with `tail` of both
   logs). Read with `grep -A3 "compared lines"`.
+- **Flag-off 25819507: IDENTICAL** (421 compared lines), `11f00f7` vs `8ad997d`: T5/T4/T6/T7
+  code changes nothing with the flags off. 25823182 (B = `7af2ac7`, T1+T3+T8) still pending.
+- Oracle arm submitted: 25838063–66 (`oracle_w0_d1`, one per T0 checkpoint).
+- **Oracle arm done (25838063–66):** 0 false alarms (wiring OK); ASR +0.008 mean over open
+  loop, SGF +1.8. A perfect slip detector doesn't help at eval time, so improving the signal
+  can't rescue T9. `EVIDENCE.md` §12.3. Flag-off 25823182 still had no verdict line.
+
+## T10: train with the monitor (T3 part B first)
+
+- **Decision (user, 2026-12-23):** train once with the oracle (upper bound, diagnostic) and
+  once with `embedding_a`. Order: T10a/b (hook + buffer fix) → oracle runs → T10d (online
+  head) → embedding runs. Sub-tasks in `PHASE1_TASKS.md` T10.
+- **T10a, hook:** same `--replan_monitor` flag as eval, so a run's evals use the monitor it
+  trained with. `plan_cut` is set right after the step (only if the episode didn't end); the
+  rest of that iteration (pushes, updates, logging) runs unchanged, then the action loop's
+  condition stops the plan. Slips per step reuse `count_slips` (one call, stored in
+  `step_slips`). New chart `charts/episodic_replans` (monitor on only). No print line changed.
+- **T10b, buffer:** helpers `cut_plan_actions` (slice + EOS pad) and `sub_plan_embedding`
+  (the inline sub-sequence latent code, as a function, used only by the new path; the old
+  inline copies are untouched to keep flag-off identical).
+  - Full push of a cut plan → executed prefix + its latent. Skipped if the end-point push
+    stored the same prefix on the cut step (it would be an exact duplicate).
+  - Start-point sub-sequences of a cut plan → `[start:n_exec]`.
+  - Not changed: episode-ends-mid-plan still stores the whole plan (`main`'s behaviour).
+- `train()` raises `NotImplementedError` for `embedding_a` until the online head (T10d).
+- Check: `checks/check_t3b_buffer.py` (two 800-step runs, no updates; every_k=3 → no push
+  > 3 actions; control off → some push > 3).

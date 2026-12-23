@@ -1814,3 +1814,28 @@ slips. The direct test is one oracle arm (`oracle_slip`, w0 d1) on the four chec
 diagnostic only (§12.2b, PHASE1_TASKS dev notes). If even the oracle can't raise ASR at eval
 time, a better signal can't either, and the closed-loop gain has to come from training with
 the monitor (T10).
+
+**Oracle arm (25838063–66, diagnostic only, not a baseline).** `oracle_slip`, warm-up 0,
+debounce 1: replans right after every real slip (the env's true flag), i.e. a perfect slip
+detector.
+
+| | astral | still | divine | genial | mean Δ |
+|---|---|---|---|---|---|
+| ASR open loop | 0.576 | 0.632 | 0.555 | 0.600 | — |
+| ASR oracle | 0.577 | 0.636 | 0.540 | 0.641 | **+0.008** |
+| SGF open → oracle | 11.93 → 13.74 | 11.33 → 13.35 | 11.85 → 13.26 | 11.41 → 13.37 | +1.8 |
+| PER open → oracle | .316 → .321 | .349 → .342 | .327 → .350 | .354 → .342 | ±0.02 |
+| replans / FA per finished ep | 4.47 / 0 | 4.39 / 0 | 4.13 / 0 | 3.99 / 0 | |
+
+- **Wiring confirmed at full scale:** 0 false alarms on all four.
+- **A perfect slip detector doesn't raise ASR at eval time** (+0.001, +0.004, −0.015,
+  +0.041; only `genial` beyond 1 SE·√2, and it's one of four). It costs +1.8 SGF and doesn't
+  move PER.
+- **So no detector can give an eval-time gain on these checkpoints.** Improving the
+  embedding signal (target head, cosine readout, Option B) cannot fix T9's result. The
+  likely reason: plans are ~3.2 actions, so a cut after a slip saves at most 1–2 stale
+  actions, and the test eval's cycle stop already catches the worst ones. The failures that
+  remain are not mid-plan slips the policy fails to react to.
+- What's left for closed loop to change is the **policy**: an actor trained with replanning
+  available may choose differently, e.g. longer plans (the T10 prediction). That's a
+  training-time question, not an eval-time one.
