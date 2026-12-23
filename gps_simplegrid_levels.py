@@ -133,9 +133,11 @@ class Config:
     """probability of selecting a uniformly random action instead of executing the intended action"""
     # --- Phase 1 replanning monitor (T3; generative/replanning/monitor.py). Default off. ---
     replan_monitor: str = "off"
-    """cut a plan early and replan: off | every_k (test mode) | revisits | oracle_slip
-       (diagnostic only, not a T8/T9 baseline) | learned signals registered in T8.
-       Evaluation only until T3 part B."""
+    """cut a plan early and replan: off | embedding_a (Phase 1 Option A, T8: needs
+       --target_head_path) | every_k (test mode / replan-every-step reference) | revisits |
+       oracle_slip (diagnostic only, not a T8/T9 baseline). Evaluation only until T3 part B."""
+    target_head_path: str = ""
+    """embedding_a: a T6 target head (fit_target_head.py -> runs/<run>/target_head.pt)"""
     replan_warmup: int = 2
     """never fire during a plan's first N actions"""
     replan_margin: float = 0.0
@@ -573,10 +575,12 @@ def eval_model(
     episodic_slips: list[int] = []
     episodic_cycle_stops: list[int] = []
     # Phase 1 (T3): the replanning monitor (None when replan_monitor == "off").
-    monitor = make_monitor(cfg)
+    monitor = make_monitor(cfg, actor=actor, decoder=decoder, device=device)
     episode_replans = episode_false_alarms = 0
     episodic_replans: list[int] = []
     episodic_false_alarms: list[int] = []
+    finished_replans: list[int] = []        # finished episodes only, comparable with SGF
+    finished_false_alarms: list[int] = []
     num_decoder_generations = 0
     valid_actions_in_sequence_per_episode_list, unused_actions_in_sequence_per_episode_list = [], []
     avg_valid_actions_in_sequences_list, avg_unused_actions_in_sequences_list = [], []
@@ -640,6 +644,10 @@ def eval_model(
         actions, _ = DenseVAE.trim_action_sequence_from_eos_tokens(action_sequence)
         end_time = time.perf_counter()
         current_episode_inference_times.append(end_time - start_time)
+
+        if monitor is not None:  # Phase 1 (T8): the selected plan's latent, for embedding_a
+            z_all = actor_proto_plan_emb.reshape(-1, actor_proto_plan_emb.size(-1))
+            monitor.next_plan_ctx = {"z": z_all[int(max_q_idx.reshape(-1)[0])]}
 
         next_obs, _, termination, truncation, infos, cur_n_steps, forward_actions, _, obs_info, _, _, _ = decoder.get_reward_per_sequence(
             current_env=envs, act_list=actions, old_state=obs_info['agent_xy'][0], visited_positions_stats=visited_positions_stats if verbose_stats else None,
@@ -708,6 +716,10 @@ def eval_model(
                 episodic_cycle_stops.append(episode_cycle_stops)
                 episodic_replans.append(episode_replans)
                 episodic_false_alarms.append(episode_false_alarms)
+                if not truncation[0]:
+                    # Same episodes as SGF (episodic_num_decoder_generations): finished only.
+                    finished_replans.append(episode_replans)
+                    finished_false_alarms.append(episode_false_alarms)
                 episode_slips = episode_cycle_stops = episode_replans = episode_false_alarms = 0
 
                 # Only track inference times and wall-clock times for successful episodes
@@ -778,6 +790,10 @@ def eval_model(
         "mean_cycle_stops_per_episode": float(np.round(np.mean(episodic_cycle_stops), 3)) if episodic_cycle_stops else 0.0,
         "mean_replans_per_episode": float(np.round(np.mean(episodic_replans), 3)) if episodic_replans else 0.0,
         "mean_false_alarms_per_episode": float(np.round(np.mean(episodic_false_alarms), 3)) if episodic_false_alarms else 0.0,
+        # Over finished episodes only -- the same set SGF (num decoder generations) uses, so
+        # replans <= generations holds and the two can be compared.
+        "mean_replans_per_finished_episode": float(np.round(np.mean(finished_replans), 3)) if finished_replans else 0.0,
+        "mean_false_alarms_per_finished_episode": float(np.round(np.mean(finished_false_alarms), 3)) if finished_false_alarms else 0.0,
     })
 
     if verbose_stats:
@@ -903,6 +919,8 @@ def eval_with_pretrained_model(
     print(f"test dataset{with_critic_message}{deterministic_message} mean cycle stops per episode: {PHASE1_EVAL_STATS.get('mean_cycle_stops_per_episode')}")
     print(f"test dataset{with_critic_message}{deterministic_message} mean replans per episode: {PHASE1_EVAL_STATS.get('mean_replans_per_episode')}")
     print(f"test dataset{with_critic_message}{deterministic_message} mean false alarms per episode: {PHASE1_EVAL_STATS.get('mean_false_alarms_per_episode')}")
+    print(f"test dataset{with_critic_message}{deterministic_message} mean replans per finished episode: {PHASE1_EVAL_STATS.get('mean_replans_per_finished_episode')}")
+    print(f"test dataset{with_critic_message}{deterministic_message} mean false alarms per finished episode: {PHASE1_EVAL_STATS.get('mean_false_alarms_per_finished_episode')}")
     print(f"test dataset{with_critic_message}{deterministic_message} mean num valid actions in sequences per episode: {np.round(np.mean(episodic_avg_valid_actions_in_sequences), 3)}")
     print(
         f"test dataset{with_critic_message}{deterministic_message} mean num unused actions in sequences per episode: {np.round(np.mean(episodic_avg_unused_actions_in_sequences), 3)}")
@@ -1211,6 +1229,8 @@ def eval_test_dataset(test_dataset: list[tuple[PositionXY, PositionXY, int]],
             f"{c_tag_name}/mean_cycle_stops_per_episode": PHASE1_EVAL_STATS.get("mean_cycle_stops_per_episode", 0.0),
             f"{c_tag_name}/mean_replans_per_episode": PHASE1_EVAL_STATS.get("mean_replans_per_episode", 0.0),
             f"{c_tag_name}/mean_false_alarms_per_episode": PHASE1_EVAL_STATS.get("mean_false_alarms_per_episode", 0.0),
+            f"{c_tag_name}/mean_replans_per_finished_episode": PHASE1_EVAL_STATS.get("mean_replans_per_finished_episode", 0.0),
+            f"{c_tag_name}/mean_false_alarms_per_finished_episode": PHASE1_EVAL_STATS.get("mean_false_alarms_per_finished_episode", 0.0),
             f"{c_tag_name}/mean_num_valid_actions_per_sequence_in_episode": np.round(np.mean(episodic_avg_valid_actions_in_sequences), 3),
             f"{c_tag_name}/mean_num_unused_actions_per_sequence_in_episode": np.round(np.mean(episodic_avg_unused_actions_in_sequences), 3),
             f"{c_tag_name}/mean_agent_step_ratio_per_sequence_in_episode": np.round(np.mean(episodic_avg_agent_step_ratio_in_sequences), 3),

@@ -520,3 +520,55 @@ T7's ρ is only a proxy for that.
   test** (its false alarms must be exactly 0). It's labelled that way in `monitor.py` and in
   the config help. The same applies to `slip_check.py`'s `@end*` / `@step*`: diagnostics, not
   results.
+
+## T8: `embedding_a` (Phase 1, Option A)
+
+- **Direction (user):** the main goal is the plan doc's Phase 1 as written: Option A (actor
+  embedding φ + decoder target head) with the end-state monitor and its guards, through T8 and
+  T9, even though T7/T7b found the signal weak. The oracle may be run **once**, for
+  comparison only.
+- `monitor.py`, `EmbeddingTarget` signal (mode `embedding_a`):
+  - **At plan start:** ĝ = TargetHead(decoder hidden at the plan's last action, φ(s₀)),
+    and s₀ = d₀ = ‖φ(s₀) − ĝ‖.
+  - **After each action:** sₜ = dₜ = ‖φ(sₜ) − ĝ‖.
+  - So the monitor fires on dₜ − d₀ > m, with the T3 guards (plan doc §4.4 rule).
+  - φ = `Actor.embed` (T5); the head is a T6 head in φ space (`--target_head_path`).
+  - ĝ is computed once per plan and is not updated if the plan is cut (dev note on T6).
+- The plan's latent z is known only in `eval_model`, so it sets `monitor.next_plan_ctx =
+  {"z": ...}` (the selected candidate) right before the plan runs; `start()` merges and
+  clears it. `ReplanMonitor` takes an optional `signal` instance for signals that need
+  networks. `make_monitor(cfg, actor, decoder, device)` builds `embedding_a`.
+- Plan actions fed to the head = the trimmed executed plan, the same as T6's fitting data.
+- **Margin m** per checkpoint = its T7 m1 (1-step median distance; `bfs_check` summary).
+  T9 sweeps m and 2m.
+- Not done yet: the doc's "with longer plans use max(0.5·d₀, m)". Plans are ~3 actions;
+  add it if T9 shows long plans dominating false alarms.
+- Done-when (T8): a noise-free eval fires rarely; a noisy eval fires more and mostly after
+  slips (report the false-alarm share).
+
+## T3 end-to-end + the one oracle comparison
+
+`eval_checkpoint.py`, `astral-salad-154` (T0, `room_v1` #1), 100 test pairs, noise 0.25, on
+`632d620`. Jobs 25820626 (`every_k`) and 25820628 (`oracle_slip`). Off baseline = T1 run 25820021.
+Deterministic / stochastic pass:
+
+| monitor | success | gen/ep (finished eps) | replans/ep (all eps) | false alarms/ep | slips/ep |
+|---|---|---|---|---|---|
+| off | 0.54 / 0.60 | 9.0 / 12.7 | — | — | 8.8 / 9.2 |
+| `every_k` 1 | 0.40 / 0.58 | 28.8 / 31.9 | 55.5 / 47.7 | 45.6 / 39.0 | 10.2 / 9.0 |
+| `oracle_slip` (comparison only) | 0.57 / 0.56 | 10.4 / 12.6 | 6.7 / 6.8 | **0.0 / 0.0** | 9.0 / 9.0 |
+
+- **T3 part A verified end to end.** The oracle has exactly 0 false alarms, so the
+  replan/false-alarm wiring is right. `every_k=1` replans after nearly every action. Cycle
+  stops are 0 under both (the monitor's exit comes first).
+- **Even replanning exactly at slips doesn't move success** (+0.03 / −0.04, inside the
+  0.094 floor at 100 pairs). Plausible: ~3-action plans end within a step or two of a slip
+  anyway. Consistent with T0's advice to judge on SGF/PER, not ASR. One checkpoint,
+  100 pairs, so a pointer, not a result. (Oracle = diagnostic; not a T9 row.)
+- `every_k=1` hurts the deterministic pass (0.54 → 0.40) and triples SGF.
+- **Fix: replans vs SGF covered different episodes.** SGF ("num decoder generations") only
+  counts finished episodes (`not truncation`), while replans and false alarms counted all
+  episodes, including 75-step failures. So `every_k` showed 55 replans against 29
+  generations. Added `mean_replans_per_finished_episode` and
+  `mean_false_alarms_per_finished_episode`, on the same episodes as SGF, so replans ≤
+  generations. The all-episode versions are kept. Same logging places.

@@ -61,7 +61,7 @@ added and decided along the way is logged in
 | T7 BFS check (decision point) | **done: gate FAILS on both maps** (25677196 / 25677197) | Spearman (≤ 5 steps) **0.20** `room_v1`, **0.16** `obstacles_25p`, against ≥ 0.7. One step ≈ half the distance range, and target error ≈ 1.1–1.2 × m1. Per the rule: temporal-distance task (doc 4.3) before T8. **Decision: try minimal changes first**: `bfs_check.py --sweep` (every actor layer × euclid/cosine). `EVIDENCE.md` §12.2 |
 | T1 `slipped` flag + counts | **done** (flag-off run still to do): check 15/15; end-to-end eval slips 8.8–9.2/ep at noise 0.25, 0.0 at noise 0 | Env info `slipped`/`intended_action`/`actual_action`, no RNG draw; eval slips and cycle stops per episode, training `charts/episodic_slips`. `checks/check_t1_slipped.py`. New log lines only |
 | T3 Monitor scaffold | **part A written** (eval loop): `monitor.py` with pluggable signals (`every_k`, `oracle_slip`, `revisits`; T8 registers learned ones), guards, replan/false-alarm counts. Logic check 19/19. **Part B** (training loop + buffer fix) before T10 |
-| T8 `embedding_a` monitor | not started | |
+| T8 `embedding_a` monitor | **written, not run** | Option A signal in T3's scaffold: d = ‖φ(s) − ĝ‖, ĝ from the T6 head; `--replan_monitor embedding_a --target_head_path ... --replan_margin m1` |
 | T9 Eval-time closed loop | not started | blocked on T0 checkpoints |
 | T10 Train with monitor | not started | |
 | T11 Write-up | not started | |
