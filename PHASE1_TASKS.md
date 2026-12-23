@@ -59,8 +59,8 @@ added and decided along the way is logged in
 | T4 BFS step distances | **done** | `checks/check_t4_grid_bfs.py` 9/9 on the cluster (`8842476`) |
 | T6 Target head | **done (dev checkpoints)**: `room_v1` passes; `obstacles_25p` passes on MSE only | Held-out MSE 0.53× / 0.63× the φ(s₀) baseline; `hidden+start` kept on both. `EVIDENCE.md` §12.2. Heads in `runs/<dev run>/target_head.pt` | `checks/check_t6_target_head.py` 12/12 (`5658931`). Two startup crashes fixed (25668189/90, 25668328/29). Smoke test on 3 pairs passed (`96a1a78`) |
 | T7 BFS check (decision point) | **done: gate FAILS on both maps** (25677196 / 25677197) | Spearman (≤ 5 steps) **0.20** `room_v1`, **0.16** `obstacles_25p`, against ≥ 0.7. One step ≈ half the distance range, and target error ≈ 1.1–1.2 × m1. Per the rule: temporal-distance task (doc 4.3) before T8. **Decision: try minimal changes first**: `bfs_check.py --sweep` (every actor layer × euclid/cosine). `EVIDENCE.md` §12.2 |
-| T1 `slipped` flag + counts | **code written, check not run** | Env info `slipped`/`intended_action`/`actual_action`, no RNG draw; eval slips and cycle stops per episode, training `charts/episodic_slips`. `checks/check_t1_slipped.py`. New log lines only |
-| T3 Monitor scaffold | not started | |
+| T1 `slipped` flag + counts | **done** (flag-off run still to do): check 15/15; end-to-end eval slips 8.8–9.2/ep at noise 0.25, 0.0 at noise 0 | Env info `slipped`/`intended_action`/`actual_action`, no RNG draw; eval slips and cycle stops per episode, training `charts/episodic_slips`. `checks/check_t1_slipped.py`. New log lines only |
+| T3 Monitor scaffold | **part A written** (eval loop): `monitor.py` with pluggable signals (`every_k`, `oracle_slip`, `revisits`; T8 registers learned ones), guards, replan/false-alarm counts. Logic check 19/19. **Part B** (training loop + buffer fix) before T10 |
 | T8 `embedding_a` monitor | not started | |
 | T9 Eval-time closed loop | not started | blocked on T0 checkpoints |
 | T10 Train with monitor | not started | |
@@ -410,6 +410,11 @@ plan start, so that is fine.
 **T9.** The open-loop row has to reproduce T0's numbers, so it must run on the T0 checkpoints,
 not the development ones. The `eval_checkpoint.py` monitor flags and `r1` can still be built
 and tested with `every_k` before T0 finishes.
+
+**Oracle = diagnostic only (decision).** Nothing oracle-based is a T8/T9 baseline or a
+reported result: not the plan doc §4.6 "oracle that replans exactly when a slip happens",
+not `slip_check.py`'s `@end*` / `@step*`. T9's references are open loop and `every_k=1`.
+`--replan_monitor oracle_slip` exists only to test T3's plumbing (false alarms must be 0).
 
 **T7 → T8.** Fix the margin `m` per map from T7 (the per-step median can differ between
 `room_v1` and `obstacles_25p`). Make `replan_margin` a per-run flag; don't hard-code it.

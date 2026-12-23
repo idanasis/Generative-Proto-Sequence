@@ -26,6 +26,7 @@ from generative.models.dense_autoencoder.db.generate_valid_sequences import gene
     sequence_to_one_hot
 from generative.models.dense_autoencoder.decoder_utils import get_decoder_api, ActionGen
 from generative.models.dense_autoencoder.dense_var_auto_encoder_vin_1 import DenseVAE
+from generative.replanning.monitor import make_monitor
 
 from gym_simplegrid.envs.simple_grid_levels import (
     RewardStrategy,
@@ -130,6 +131,19 @@ class Config:
     """probability of repeating the previous action instead of executing the intended action"""
     random_action_prob: float = 0.0
     """probability of selecting a uniformly random action instead of executing the intended action"""
+    # --- Phase 1 replanning monitor (T3; generative/replanning/monitor.py). Default off. ---
+    replan_monitor: str = "off"
+    """cut a plan early and replan: off | every_k (test mode) | revisits | oracle_slip
+       (diagnostic only, not a T8/T9 baseline) | learned signals registered in T8.
+       Evaluation only until T3 part B."""
+    replan_warmup: int = 2
+    """never fire during a plan's first N actions"""
+    replan_margin: float = 0.0
+    """fire only when the signal has grown by more than this since plan start"""
+    replan_debounce: int = 2
+    """fire only if the condition held on this many consecutive actions"""
+    replan_every_k: int = 1
+    """every_k mode: cut every plan after exactly k actions"""
     obstacle_map: str = "8x8_empty"
     """the obstacle map of the environment"""
     max_level: int = 14
@@ -558,6 +572,11 @@ def eval_model(
     episode_slips = episode_cycle_stops = 0
     episodic_slips: list[int] = []
     episodic_cycle_stops: list[int] = []
+    # Phase 1 (T3): the replanning monitor (None when replan_monitor == "off").
+    monitor = make_monitor(cfg)
+    episode_replans = episode_false_alarms = 0
+    episodic_replans: list[int] = []
+    episodic_false_alarms: list[int] = []
     num_decoder_generations = 0
     valid_actions_in_sequence_per_episode_list, unused_actions_in_sequence_per_episode_list = [], []
     avg_valid_actions_in_sequences_list, avg_unused_actions_in_sequences_list = [], []
@@ -623,13 +642,18 @@ def eval_model(
         current_episode_inference_times.append(end_time - start_time)
 
         next_obs, _, termination, truncation, infos, cur_n_steps, forward_actions, _, obs_info, _, _, _ = decoder.get_reward_per_sequence(
-            current_env=envs, act_list=actions, old_state=obs_info['agent_xy'][0], visited_positions_stats=visited_positions_stats if verbose_stats else None)
+            current_env=envs, act_list=actions, old_state=obs_info['agent_xy'][0], visited_positions_stats=visited_positions_stats if verbose_stats else None,
+            monitor=monitor)
         num_decoder_generations += 1
 
-        # Phase 1 (T1). A plan that executed fewer actions than it had, without the episode
-        # ending, was cut by the cycle check -- the only other early exit in this loop.
-        episode_slips += count_slips(infos)
-        episode_cycle_stops += int(cur_n_steps < len(actions)
+        # Phase 1 (T1/T3). A plan that executed fewer actions than it had, without the episode
+        # ending, was cut by either the monitor (monitor.fired) or the cycle check.
+        plan_slips = count_slips(infos)
+        episode_slips += plan_slips
+        monitor_cut = monitor is not None and monitor.fired
+        episode_replans += int(monitor_cut)
+        episode_false_alarms += int(monitor_cut and plan_slips == 0)
+        episode_cycle_stops += int(cur_n_steps < len(actions) and not monitor_cut
                                    and not (bool(termination[0]) or bool(truncation[0])))
 
         if verbose_stats:
@@ -682,7 +706,9 @@ def eval_model(
                 episodic_successes += [1 if is_successful else 0]
                 episodic_slips.append(episode_slips)
                 episodic_cycle_stops.append(episode_cycle_stops)
-                episode_slips = episode_cycle_stops = 0
+                episodic_replans.append(episode_replans)
+                episodic_false_alarms.append(episode_false_alarms)
+                episode_slips = episode_cycle_stops = episode_replans = episode_false_alarms = 0
 
                 # Only track inference times and wall-clock times for successful episodes
                 if is_successful and len(current_episode_inference_times) > 0:
@@ -750,6 +776,8 @@ def eval_model(
     PHASE1_EVAL_STATS.update({
         "mean_slips_per_episode": float(np.round(np.mean(episodic_slips), 3)) if episodic_slips else 0.0,
         "mean_cycle_stops_per_episode": float(np.round(np.mean(episodic_cycle_stops), 3)) if episodic_cycle_stops else 0.0,
+        "mean_replans_per_episode": float(np.round(np.mean(episodic_replans), 3)) if episodic_replans else 0.0,
+        "mean_false_alarms_per_episode": float(np.round(np.mean(episodic_false_alarms), 3)) if episodic_false_alarms else 0.0,
     })
 
     if verbose_stats:
@@ -873,6 +901,8 @@ def eval_with_pretrained_model(
     # Phase 1 (T1): own lines, so no pre-existing log line changes (the flag-off check diffs them).
     print(f"test dataset{with_critic_message}{deterministic_message} mean slips per episode: {PHASE1_EVAL_STATS.get('mean_slips_per_episode')}")
     print(f"test dataset{with_critic_message}{deterministic_message} mean cycle stops per episode: {PHASE1_EVAL_STATS.get('mean_cycle_stops_per_episode')}")
+    print(f"test dataset{with_critic_message}{deterministic_message} mean replans per episode: {PHASE1_EVAL_STATS.get('mean_replans_per_episode')}")
+    print(f"test dataset{with_critic_message}{deterministic_message} mean false alarms per episode: {PHASE1_EVAL_STATS.get('mean_false_alarms_per_episode')}")
     print(f"test dataset{with_critic_message}{deterministic_message} mean num valid actions in sequences per episode: {np.round(np.mean(episodic_avg_valid_actions_in_sequences), 3)}")
     print(
         f"test dataset{with_critic_message}{deterministic_message} mean num unused actions in sequences per episode: {np.round(np.mean(episodic_avg_unused_actions_in_sequences), 3)}")
@@ -1179,6 +1209,8 @@ def eval_test_dataset(test_dataset: list[tuple[PositionXY, PositionXY, int]],
             # Phase 1 (T1), from the eval_model call just above.
             f"{c_tag_name}/mean_slips_per_episode": PHASE1_EVAL_STATS.get("mean_slips_per_episode", 0.0),
             f"{c_tag_name}/mean_cycle_stops_per_episode": PHASE1_EVAL_STATS.get("mean_cycle_stops_per_episode", 0.0),
+            f"{c_tag_name}/mean_replans_per_episode": PHASE1_EVAL_STATS.get("mean_replans_per_episode", 0.0),
+            f"{c_tag_name}/mean_false_alarms_per_episode": PHASE1_EVAL_STATS.get("mean_false_alarms_per_episode", 0.0),
             f"{c_tag_name}/mean_num_valid_actions_per_sequence_in_episode": np.round(np.mean(episodic_avg_valid_actions_in_sequences), 3),
             f"{c_tag_name}/mean_num_unused_actions_per_sequence_in_episode": np.round(np.mean(episodic_avg_unused_actions_in_sequences), 3),
             f"{c_tag_name}/mean_agent_step_ratio_per_sequence_in_episode": np.round(np.mean(episodic_avg_agent_step_ratio_in_sequences), 3),

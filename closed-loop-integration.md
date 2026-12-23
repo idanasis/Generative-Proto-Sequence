@@ -453,6 +453,70 @@ T7's ρ is only a proxy for that.
   sticky only, slippery only, and random 0.25 each produce slips, with `slipped` == "moved
   off the rule"; `info['agent_xy']` == `env.agent_xy`; **noise stream untouched** (the
   trajectory equals an independent replay of the original noise draws, same seed).
-  - *Result:* pending (cluster).
-- Not yet done: an end-to-end eval showing nonzero slips with noise and 0 without (T1's
-  "done when").
+  - *Result:* **15/15 PASS** on the cluster. Slip rates: random 1.0 → 0.750 (open map);
+    random 0.25 → 0.179 (≈ 0.25 × ¾, minus wall cases); sticky 0.5 → 0.347; slippery 0.5
+    → 0.477. The trajectory matches the replay of the original noise draws exactly.
+- **End-to-end eval** (`eval_checkpoint.py`, `astral-salad-154`, 100 test pairs; jobs
+  25820021 / 25820022):
+
+  | | noise 0.25 | noise 0 |
+  |---|---|---|
+  | slips/episode, deterministic / stochastic pass | 8.76 / 9.2 | **0.0 / 0.0** |
+  | cycle stops/episode | 1.62 / 2.9 | 0.0 / **1.34** |
+  | success | 0.54 / 0.60 | 0.31 / 0.58 |
+
+  - T1's "done when" is met: nonzero under noise, exactly 0 without, no crash in the changed
+    eval path.
+  - **Cycle stops are not purely a slip reaction:** 1.34 per episode at noise 0 in the
+    stochastic pass (sampled plans that double back get cut). Keep that in mind when T9
+    compares the monitor with the existing cycle stop.
+  - Side note: at noise 0 the deterministic pass scores 0.31. A noise-trained actor with
+    argmax decoding seems to get stuck without noise. n = 100 pairs, so not a result.
+- Flag-off: job 25819507 tests B = `8ad997d` (before T1), so it covers T5–T7 code only. **T1
+  needs its own flag-off run** after it.
+
+## T3: monitor scaffold, part A (evaluation)
+
+- **Split** (decision): part A = module + config + **eval-loop hook** + metrics, which is
+  everything T9 (eval-time closed loop) needs. Part B = the training-loop hook plus the
+  replay-buffer fix for cut plans, needed only for T10. It's the riskiest edit, so it gets
+  its own review.
+- **Pluggable signals** (user's request). `generative/replanning/monitor.py`:
+  - A `Signal` gives one number per step: `start(ctx) → s₀`, `value(ctx) → sₜ`.
+  - The monitor fires iff **step > warmup and (sₜ − s₀ > margin) held on `debounce`
+    consecutive steps**. One rule covers distances (T8: dₜ − d₀ > m) and counts.
+  - Built in: `oracle_slip` (slips so far, from T1's `slipped`; the plan doc §4.6 upper
+    bound, not deployable) and `revisits` (cells re-entered in this plan). Test mode
+    `every_k` fires after exactly k actions.
+  - `register_signal(name, factory)` lets T8 add learned signals without touching the loops.
+  - **Never fires after a plan's last action** (nothing to cut; that's a normal plan end).
+  - The signal updates on every step, including warm-up, so cumulative signals stay right.
+- **Config** (all default off): `replan_monitor="off"`, `replan_warmup=2`,
+  `replan_margin=0.0`, `replan_debounce=2`, `replan_every_k=1`. `eval_checkpoint.py`
+  inherits them.
+- **Eval hook** (`decoder_utils.get_reward_per_sequence`, new `monitor=None` kwarg):
+  `monitor.start(...)` before the first action, and `monitor.should_replan(...)` after each
+  action that didn't end the episode. On True it `break`s, exactly like the cycle stop, so
+  the caller replans from the current state. The check runs **after** an action and the cycle
+  check **before** the next, so the two never claim the same exit. With `monitor=None` every
+  added line is skipped.
+- **Metrics** (`eval_model`): `mean_replans_per_episode` (monitor exits only) and
+  `mean_false_alarms_per_episode` (monitor exits with no slip since that plan started). The
+  T1 cycle-stop count now excludes monitor exits. Same logging places as T1 (test print
+  lines, `test_metrics` → tensorboard + wandb summary).
+- ⚠ Until part B: `replan_monitor` affects **evaluation only**. In a training run it would
+  also change the val evals (and so checkpoint selection) while the training loop ignores
+  it. Don't train with it on before part B.
+- Check: `checks/check_t3_monitor.py`, pure Python. **19/19 PASS locally**: every_k, never
+  after the last action, warmup / margin / debounce, the signal updating during warm-up,
+  revisits, the per-plan reset, a registered signal, and bad configs rejected.
+- To do: an end-to-end eval (every_k=1 → decoder generations ≈ episode length and replans >
+  0; oracle_slip → false alarms = 0) and a flag-off run.
+- **Decision (user): the oracle is a diagnostic only.** It stays out of T8 and T9: no oracle
+  baseline, and no "headroom from the oracle" in any result table. (The user considers the
+  plan doc §4.6 "oracle that replans exactly when a slip happens" baseline should have been
+  removed from the doc.) T9's references are the task list's: open loop (monitor off) and
+  replan-every-step (`every_k=1`). `oracle_slip` stays in the code only as the **T3 plumbing
+  test** (its false alarms must be exactly 0). It's labelled that way in `monitor.py` and in
+  the config help. The same applies to `slip_check.py`'s `@end*` / `@step*`: diagnostics, not
+  results.

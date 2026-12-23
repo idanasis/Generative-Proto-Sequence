@@ -242,7 +242,12 @@ class ActionGen:
 
 
     def get_reward_per_sequence(self, current_env, act_list, old_state,
-                                visited_positions_stats: Optional[dict] = None):
+                                visited_positions_stats: Optional[dict] = None,
+                                monitor=None):
+        """Execute one plan. Phase 1 (T3): with a ReplanMonitor, the plan may stop early after
+        an action (``monitor.fired`` then reads True); the caller generates the next plan from
+        the current state as usual. ``monitor=None`` leaves this function's behaviour
+        unchanged."""
         def get_global_visited_positions(visited_positions_stats):
             """Extract global visited positions."""
             if visited_positions_stats is None:
@@ -289,6 +294,11 @@ class ActionGen:
         current_sequence_revisits_count = 0
         prev_sequence_revisits_count = 0
         global_sequence_revisits_count = 0
+
+        if monitor is not None:  # Phase 1 (T3)
+            monitor.start(act_list.tolist(), {
+                "agent_xy": old_state,
+                "obs": current_env.envs[0].unwrapped.encode().transpose(2, 0, 1)[np.newaxis, ...]})
 
         # mapping = {0: 'up', 1: 'down', 2: 'left', 3: 'right'}
         for idx, act in enumerate(act_list.tolist()):
@@ -349,6 +359,15 @@ class ActionGen:
 
 
                 return observation, total_reward, terminations, truncations, total_infos, n_steps, forward_actions, True, infos, observation_l, reward_l, terminations_l
+
+            # Phase 1 (T3): after an action that did not end the episode, the monitor may cut
+            # the plan. It runs before the next action's cycle check, so the two never both
+            # claim the same early exit.
+            if monitor is not None and monitor.should_replan(
+                    {"agent_xy": state_xy, "slipped": bool(infos.get("slipped", [False])[0]),
+                     "obs": observation},
+                    n_steps):
+                break
 
         if self.penalize_cyclic_position_revisits:
             total_reward -= -5 * current_sequence_revisits_count
