@@ -31,10 +31,12 @@ Oracle diagnostics, per embedding (not deployable -- they use the noise-free int
 computed with step()'s own rule from the plan's start cell):
   <emb>@end*   the end-state rule with g_hat replaced by e(true intended end state)
                -> if this is high and <emb> is not, the TARGET HEAD is the bottleneck
-  <emb>@step*  ||e(s_t) - e(intended state at step t)||, a per-step check (Option B's rule,
-               perfect predictor) -> if only this is high, the END-STATE RULE is the
-               bottleneck; if this is low too, the embedding can't see a 1-cell slip
-  pos_agent@step* is a built-in sanity check: it should be near-perfect.
+  <emb>@step*  ||e(s_t) - e(intended state at step t)||, a per-step check with a PERFECT
+               predictor. AUC ~1.0 for ANY embedding by construction: "slipped" means the
+               agent is off its intended cell, so the two observations differ (distance > 0)
+               exactly then. It is a sanity row and the ceiling of a per-step rule, NOT a
+               test of the embedding. Whether a per-step rule works depends on how a
+               learned predictor's error compares with the 1-cell distance (Option B).
 
 Raw signal quality only: no warm-up / margin / debounce guards (those are T3/T8).
 
@@ -325,8 +327,8 @@ def main() -> None:
         "revisits may be unable to reach 50% without firing everywhere (FA = 1.0). '>0' = the",
         "signal's natural threshold (distance grew / value dropped / any revisit): catch / FA.",
         "@end* = oracle end target (true intended end instead of the head's guess);",
-        "@step* = per-step check against the true intended state at this step (Option B's rule,",
-        "perfect predictor). Oracles are diagnostics, not deployable signals.",
+        "@step* = per-step check against the true intended state (perfect predictor): ~1.0 for any",
+        "embedding by construction -- a sanity row / ceiling only. Oracles are not deployable.",
         f"   {'signal':<16}{'AUC':>7}{'FA@50':>8}{'FA@80':>8}{'>0 catch':>10}{'>0 FA':>8}",
     ]
     lines += [f"   {n:<16}{a:>7.3f}{f50:>8.3f}{f80:>8.3f}{c0:>10.3f}{fa0:>8.3f}"

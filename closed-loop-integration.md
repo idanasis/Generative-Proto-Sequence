@@ -404,3 +404,16 @@ T7's ρ is only a proxy for that.
   - How to read it: `@end*` high → target head is the bottleneck. Only `@step*` high →
     the end-state rule can't work on ~3-action plans; go per-step (Option B). Both low →
     the embedding can't see a 1-cell slip; the temporal-distance term (§4.3) is needed.
+- **Correction (smoke run 25819181):** `@step*` scored AUC 1.000 for every embedding, and it
+  must, by construction. The label "slipped so far" means the agent is off its intended cell,
+  so actual and intended observations differ (distance > 0) exactly then, for any
+  deterministic embedding. So `@step*` is a **sanity row / ceiling only**, not a test of the
+  embedding. My earlier reading ("only `@step*` high → go per-step") was wrong. A per-step
+  rule's real test is a *learned* predictor's error against the 1-cell distance (m1 from
+  T7), which needs Option B's predictor. Docstring and summary text fixed. The cosine `@step*`
+  ">0 FA" of 0.3–0.4 is rounding (1 − cos of identical vectors ≈ 1e-16).
+- `@end*` is the informative oracle. Smoke run: AUC 0.73–0.88 with the true end, against
+  0.43–0.64 with the head's ĝ. So the target head is a big part of the problem, and even a
+  perfect target leaves the end-state rule short of perfect. To confirm on the full run.
+- Flag-off check at noise 0 (25788465): **still DIFFERENT** (426 vs 426 compared lines), so
+  there is another unseeded or nondeterministic source. Investigating.
