@@ -415,5 +415,11 @@ T7's ρ is only a proxy for that.
 - `@end*` is the informative oracle. Smoke run: AUC 0.73–0.88 with the true end, against
   0.43–0.64 with the head's ĝ. So the target head is a big part of the problem, and even a
   perfect target leaves the end-state rule short of perfect. To confirm on the full run.
-- Flag-off check at noise 0 (25788465): **still DIFFERENT** (426 vs 426 compared lines), so
-  there is another unseeded or nondeterministic source. Investigating.
+- Flag-off check at noise 0 (25788465, `ise-cpu-intl-12`, same code twice): reported
+  DIFFERENT, but **only two wall-clock timing lines differ** ("average/std inference time per
+  decision (successful episodes only)"). The filter's `success` pattern caught them. All
+  `global_step` lines and all success/reward lines are identical.
+  - **Verdict: at noise 0, on one node, training reproduces exactly.** The eval-noise fix was
+    the whole story; there's no second unseeded source. **T1 and T3 are unblocked.**
+  - Fix: `norm()` in `r_flagoff_check.sbatch` now drops any line mentioning time or
+    seconds. The next run of the check should print `IDENTICAL` with no code change.

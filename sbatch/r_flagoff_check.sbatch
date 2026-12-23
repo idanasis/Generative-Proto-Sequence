@@ -88,8 +88,12 @@ grep -m1 "model name" /proc/cpuinfo
 (cd "${DIR_B}" && python gps_simplegrid_levels.py "${ARGS[@]}" "${EXTRA_B[@]}") > "${OUT}-B.log" 2>&1
 
 # Compare what the run reports, not how long it took or what the run was named.
+# Timing lines ("average inference time per decision (successful episodes only): ... seconds")
+# also match "success" and differ on every run -- job 25788465 was flagged DIFFERENT on them
+# alone. Drop anything that reports time.
 norm() {
     grep -E "^global_step|successful=|success|reward" "$1" \
+        | grep -viE "time|seconds" \
         | sed -E 's#runs/[^ ]+#runs/X#g'
 }
 norm "${OUT}-A.log" > "${OUT}-A.cmp"
