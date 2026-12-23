@@ -633,3 +633,13 @@ Deterministic / stochastic pass:
   §12.3.
 - Known cost: `eval_test_dataset` records videos for the test eval (hardcoded), so each arm
   also writes videos. Accepted; not worth a code change.
+- **First submission (25823178–81) hit the GPU-utilisation watchdog.** The evaluation ran on
+  CPU inside GPU jobs (no `--cuda`). After ~2.2 h at 0% GPU the cluster warned that the
+  jobs would be cancelled. Earlier GPU jobs were short enough to finish first; T0's training
+  uses `--cuda` and was never flagged.
+  - Fix: `BASE` now passes `--cuda --decoder_use_cuda_graph` (as T0's training does).
+    `embedding_a` follows the eval device.
+  - New optional 3rd argument: a comma-separated list of arms to run, so a cancelled job
+    can be finished without redoing arms already completed (unknown names are rejected).
+    Completed arms' numbers are taken from the first submission's logs; CPU vs GPU
+    floating-point differences are negligible next to the unseeded eval noise.

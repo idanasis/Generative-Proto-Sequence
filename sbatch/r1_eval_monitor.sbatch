@@ -1,8 +1,14 @@
 #!/bin/bash
 # R1 -- eval-time closed loop on a T0 checkpoint.  Phase 1, task T9.
 #
-#   sbatch sbatch/r1_eval_monitor.sbatch <map> <run_name>
+#   sbatch sbatch/r1_eval_monitor.sbatch <map> <run_name> [arm1,arm2,...]
 #   sbatch sbatch/r1_eval_monitor.sbatch 16x16_room_v1 astral-salad-154
+#   sbatch sbatch/r1_eval_monitor.sbatch 16x16_room_v1 astral-salad-154 embA_m2_w0_d1,embA_m2_w2_d2
+#   (optional 3rd argument: run only these arms, e.g. to finish a cancelled job)
+#
+# GPU: the evaluation runs with --cuda --decoder_use_cuda_graph. The first submission ran on
+# CPU inside a GPU job and the cluster's low-utilisation watchdog cancelled it after ~3 h
+# (0% GPU). Keep --cuda.
 #
 #   T0 checkpoints (EVIDENCE.md 12.1, on main):
 #     16x16_room_v1           astral-salad-154      still-glitter-156
@@ -70,6 +76,7 @@ source activate gps_env
 
 MAP="$1"
 RUN_NAME="$2"
+ONLY="$3"
 NOISE=0.25
 
 if [ -z "${MAP}" ] || [ -z "${RUN_NAME}" ]; then
@@ -95,6 +102,7 @@ fi
 M2=$(awk -v m="${M1}" 'BEGIN {printf "%.6f", 2 * m}')
 
 BASE=(
+    --cuda --decoder_use_cuda_graph
     --run_dir "${RUN}"
     --obstacle_map "${MAP}"
     --random_action_prob "${NOISE}"
@@ -122,6 +130,18 @@ for M in 1 2; do
         done
     done
 done
+
+if [ -n "${ONLY}" ]; then
+    KEEP=()
+    for NAME in ${ONLY//,/ }; do
+        if [ -z "${ARMS[${NAME}]+x}" ]; then
+            echo "ERROR: unknown arm '${NAME}'. Arms: ${ORDER[*]}"
+            exit 1
+        fi
+        KEEP+=("${NAME}")
+    done
+    ORDER=("${KEEP[@]}")
+fi
 
 echo "=== R1: map=${MAP}  run=${RUN_NAME}  noise=${NOISE}  m1=${M1}  m2=${M2}  arms=${#ORDER[@]}  commit=$(git rev-parse --short HEAD) ==="
 
