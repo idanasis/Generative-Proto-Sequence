@@ -691,3 +691,29 @@ Deterministic / stochastic pass:
 - `train()` raises `NotImplementedError` for `embedding_a` until the online head (T10d).
 - Check: `checks/check_t3b_buffer.py` (two 800-step runs, no updates; every_k=3 → no push
   > 3 actions; control off → some push > 3).
+- T10a/b committed by the user as `e8a1104`; buffer check submitted (25838763).
+- **T10c: `sbatch/r2_train_monitor.sbatch <map> <oracle|embedding>`** = T0's exact command
+  (`r0_openloop_noise.sbatch`) + monitor flags; `embedding` exits with an error until T10d.
+  Oracle guards w0/d1, margin 0. The run's own final test is "trained with, evaluated with";
+  the monitor-off re-test is T10f. Submit each cell twice (seeds).
+- **T10d, online target head** (`generative/replanning/online_head.py`):
+  - `OnlineTargetHead.update` = one Adam step on the replay batch the critic already
+    sampled (no extra `rb.sample`, so no extra RNG draw). Input: decoder hidden at the
+    plan's last action + φ(s); target φ(s_end), stop-gradient; head `hidden+start`.
+  - **z = VAE encoder mean of the plan's actions** (not the actor's z): the buffer doesn't
+    keep the actor's z for sub-sequences, and exploration plans have none. Same z at plan
+    start, so training and use match.
+  - **Margin in m1 units**: m1 = EMA (0.01) of one-step ‖φ(s')−φ(s)‖ over the batch's
+    1-action transitions; the signal is d/m1 (m1 fixed per plan). `--replan_margin 1` = one
+    step.
+  - Silent (signal 0) until 2,000 head updates (`--target_head_warmup_updates`).
+  - `monitor.ONLINE["head"]`: `make_monitor` builds embedding_a on the online head when
+    `--target_head_path` is empty, so the run's own evals use it too. Training with a path
+    is rejected (a fixed head can't follow a training actor).
+  - New flags `--target_head_lr` (1e-3), `--target_head_warmup_updates` (2000); charts
+    `target_head_loss`, `target_head_m1`; saves `runs/<run>/target_head_online.pt`.
+  - Caveat: the run's final test pairs the best actor with the final head → T10f refits a
+    head per checkpoint with `fit_target_head.py`.
+  - `r2_train_monitor.sbatch embedding` enabled: w0/d1, margin 1·m1.
+  - Check: `checks/check_t10d_online_head.py` (loss drops, m1 > 0, never fires before
+    ready, fires after, head saved).

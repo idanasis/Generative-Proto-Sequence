@@ -135,9 +135,16 @@ class Config:
     replan_monitor: str = "off"
     """cut a plan early and replan: off | embedding_a (Phase 1 Option A, T8: needs
        --target_head_path) | every_k (test mode / replan-every-step reference) | revisits |
-       oracle_slip (diagnostic only, not a T8/T9 baseline). Evaluation only until T3 part B."""
+       oracle_slip (diagnostic only, not a T8/T9 baseline). Applies to training rollouts
+       (T3 part B) and to every eval of the run."""
     target_head_path: str = ""
-    """embedding_a: a T6 target head (fit_target_head.py -> runs/<run>/target_head.pt)"""
+    """embedding_a: a T6 target head (fit_target_head.py -> runs/<run>/target_head.pt). In
+       TRAINING leave it empty: the run trains its own online head (T10d) and then
+       --replan_margin is in units of m1 (one step's distance in phi)"""
+    target_head_lr: float = 1e-3
+    """T10d online target head: Adam learning rate (one step per replay batch)"""
+    target_head_warmup_updates: int = 2000
+    """T10d online target head: the monitor cannot fire before this many head updates"""
     replan_warmup: int = 2
     """never fire during a plan's first N actions"""
     replan_margin: float = 0.0
@@ -1876,8 +1883,18 @@ def train(cfg: Config, run_name: str, writer: SummaryWriter, log_dir: str):
     # Phase 1 (T3 part B): the replanning monitor in training rollouts (None when off, so no
     # code path below changes). embedding_a needs a target head that follows the changing
     # actor (T10d) -- not written yet.
+    online_head = None
     if cfg.replan_monitor == "embedding_a":
-        raise NotImplementedError("replan_monitor embedding_a in training needs the online target head (T10d)")
+        # Phase 1 (T10d): a head fitted once can't follow an actor that is still training.
+        if cfg.target_head_path:
+            raise ValueError("training with embedding_a uses the online target head (T10d): "
+                             "leave --target_head_path empty")
+        from generative.replanning import monitor as monitor_module
+        from generative.replanning.online_head import OnlineTargetHead
+        online_head = OnlineTargetHead(actor_network, decoder.model, cfg.n_actions_in_seq,
+                                       cfg.end_of_sequence_token, device, lr=cfg.target_head_lr,
+                                       warmup_updates=cfg.target_head_warmup_updates)
+        monitor_module.ONLINE["head"] = online_head
     train_monitor = make_monitor(cfg, actor=actor_network, decoder=decoder, device=device)
 
     continue_training = True
@@ -2140,6 +2157,11 @@ def train(cfg: Config, run_name: str, writer: SummaryWriter, log_dir: str):
             # ALGO LOGIC: training - train loop.
             if global_step > cfg.learning_starts:
                 data = Transition(*zip(*rb.sample(cfg.batch_size)))
+                if online_head is not None:  # Phase 1 (T10d): same batch, no extra draw
+                    online_head.update(data.observations, data.next_observations, data.actions)
+                    if global_step % 1000 == 0:
+                        writer.add_scalar("charts/target_head_loss", online_head.last_loss, global_step)
+                        writer.add_scalar("charts/target_head_m1", online_head.m1 or 0.0, global_step)
                 with torch.no_grad():
                     batch_next_observations = torch.stack(data.next_observations, dim=0).squeeze(
                         1)  # dimension=(batch_size, 3, maze_size, maze_size)
@@ -2844,6 +2866,14 @@ def train(cfg: Config, run_name: str, writer: SummaryWriter, log_dir: str):
         print(save_msg)
 
     envs.close()
+
+    if online_head is not None and online_head.head is not None:  # Phase 1 (T10d)
+        from generative.replanning.target_head import save_target_head
+        head_path = f"{prefix}/target_head_online.pt"
+        save_target_head(online_head.head, head_path,
+                         {"online": True, "m1": online_head.m1, "n_updates": online_head.n_updates,
+                          "z": "vae encoder mean of the plan", "final": True})
+        print(f"online target head saved to {head_path} (m1={online_head.m1}, updates={online_head.n_updates})")
 
     # eval on test set with critic
     eval_test_dataset(test_dataset,

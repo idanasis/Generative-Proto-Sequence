@@ -162,6 +162,12 @@ class EmbeddingTarget(Signal):
             return float((self._phi(ctx["obs"]) - self.g_hat).norm(dim=-1))
 
 
+# Phase 1 (T10d): the online target head of the training run in this process, if any.
+# train() sets ONLINE["head"]; make_monitor then builds embedding_a on it whenever
+# --target_head_path is empty (training rollouts and the run's own evals alike).
+ONLINE: dict = {}
+
+
 def make_monitor(cfg, actor=None, decoder=None, device=None) -> ReplanMonitor | None:
     """The monitor for a Config, or None when replan_monitor is "off" (no code path changes).
 
@@ -174,6 +180,11 @@ def make_monitor(cfg, actor=None, decoder=None, device=None) -> ReplanMonitor | 
     if mode == "embedding_a":
         from generative.replanning.target_head import load_target_head
         path = getattr(cfg, "target_head_path", "")
+        if not path and ONLINE.get("head") is not None:
+            from generative.replanning.online_head import OnlineEmbeddingTarget
+            return ReplanMonitor(mode, warmup=cfg.replan_warmup, margin=cfg.replan_margin,
+                                 debounce=cfg.replan_debounce, every_k=cfg.replan_every_k,
+                                 signal=OnlineEmbeddingTarget(ONLINE["head"], actor))
         if not path:
             raise ValueError("replan_monitor embedding_a needs --target_head_path (a T6 head)")
         if actor is None or decoder is None:
