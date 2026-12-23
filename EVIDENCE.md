@@ -1739,3 +1739,78 @@ checkpoint, ~8–12k monitor steps each, 28–32% of them post-slip.
 - Next diagnostic (no training): oracle targets. ĝ = e(true intended end state) separates
   head error from rule weakness. A per-step check ‖e(sₜ) − e(ŝₜ)‖ against the intended
   state at step t is Option B's per-step check with a perfect predictor.
+
+### 12.3 T9 — eval-time closed loop on the T0 checkpoints (2026-12-23)
+
+`sbatch/r1_eval_monitor.sbatch`, one job per T0 checkpoint (25823178–81 on CPU, finished
+on GPU as 25832652–55; arms run on CPU and GPU are mixed, which is negligible next to the
+unseeded eval noise). Frozen T0 actor and critic, frozen 1/2/8 decoder. **1,000 test pairs,
+noise 0.25**, stochastic pass. Each arm is an independent eval sample: the ASR SE is ≈ 0.016
+per arm and ≈ 0.022 for a difference between two arms.
+`room_v1` = astral-salad-154 / still-glitter-156; `obstacles_25p` = divine-leaf-153 /
+genial-armadillo-155.
+
+**ASR** (Δ = arm − open loop)
+
+| arm | astral | still | divine | genial | mean Δ |
+|---|---|---|---|---|---|
+| open loop | 0.576 | 0.632 | 0.555 | 0.600 | — |
+| every_k1 | 0.550 | 0.571 | 0.474 | 0.569 | **−0.050** |
+| embA m1 w0 d1 (fires most) | 0.625 | 0.645 | 0.547 | 0.622 | +0.019 |
+| embA, mean of all 8 cells | 0.593 | 0.627 | 0.538 | 0.619 | +0.004 |
+| embA m2 w2 d2 (fires least) | 0.584 | 0.623 | 0.530 | 0.605 | −0.005 |
+
+**SGF / PER / replans per finished episode / false-alarm share**
+
+| arm | SGF (4 ckpts) | PER (4 ckpts) | replans/f | FA share |
+|---|---|---|---|---|
+| open loop | 11.93 / 11.33 / 11.85 / 11.41 | .316 / .349 / .327 / .354 | 0 | — |
+| every_k1 | 32.56 / 29.19 / 31.55 / 29.74 (×2.6–2.7) | .333 / .383 / .332 / .357 | 27–31 | **0.81–0.82** |
+| embA m1 w0 d1 | 12.59 / 12.04 / 13.14 / 12.56 | .322 / .353 / .320 / .337 | 1.3–1.7 | 0.71–0.76 |
+| embA m1 w0 d2 | 12.18 / 11.37 / 11.96 / 11.78 | .315 / .341 / .336 / .346 | 0.31–0.57 | 0.66–0.74 |
+| embA m1 w2 d1 | 12.26 / 11.61 / 11.70 / 11.74 | .317 / .341 / .351 / .340 | 0.32–0.47 | 0.56–0.67 |
+| embA m1 w2 d2 | 11.69 / 11.47 / 12.01 / 11.89 | .315 / .337 / .332 / .334 | 0.18–0.25 | 0.62–0.71 |
+| embA m2 w0 d1 | 12.32 / 11.78 / 11.89 / 12.05 | .314 / .337 / .336 / .330 | 0.42–0.77 | 0.70–0.80 |
+| embA m2 w0 d2 | 11.99 / 11.11 / 11.75 / 11.76 | .314 / .356 / .345 / .328 | 0.07–0.21 | 0.64–0.67 |
+| embA m2 w2 d1 | 11.84 / 11.59 / 11.92 / 12.20 | .333 / .339 / .325 / .327 | 0.11–0.19 | 0.53–0.68 |
+| embA m2 w2 d2 | 11.60 / 10.86 / 11.87 / 11.67 | .327 / .360 / .340 / .343 | 0.04–0.12 | 0.58–0.67 |
+
+Plan length (generated valid actions): 3.29 / 3.33 / 3.18 / 3.15 open loop; **every arm
+within ±0.06 of its checkpoint's open loop**, every_k1 included. Slips 8.5–10.1 per episode
+in all arms.
+
+**Reading**
+
+- **Open loop reproduces T0** (`astral`/`still`/`divine` checked against §12.1 earlier;
+  `genial` 0.600 still to put next to §12.1 at merge).
+- **Replanning after every action lowers ASR on all four checkpoints** (−0.026, −0.061,
+  −0.081, −0.031; two of them > 2.5 SE). It costs SGF ×2.6–2.7, and PER barely moves
+  (+0.003 to +0.034). Maximal feedback, then, does not straighten paths for a policy trained
+  open loop, and it costs success. Cause not established. Candidates: the actor/critic
+  were trained to pick ~3-action plans, so taking only each plan's first action is
+  off-distribution use; and the test eval's cycle stop, which only acts inside a plan, can't
+  act on 1-action plans. The step budget (75) is the same in every arm.
+- **The embedding monitor changes nothing measurable.** Its ASR deltas are inside the noise
+  and average +0.004 over all 32 cells. The best cell (m1 w0 d1, +0.019 mean) is the one most
+  exposed to selection among 8 and doesn't separate from noise. SGF rises by about one
+  generation per replan, so a replan buys no later saving. PER shows no pattern.
+- **It doesn't detect slips.** A false alarm is a cut with no slip since the plan started.
+  every_k1 calibrates chance: 0.816 → per-step slip probability ≈ 0.18, so chance after n
+  actions ≈ 0.816ⁿ (n = 1: 0.82, 2: 0.67, 3: 0.54, 4: 0.44). Every embA cell is **at or
+  above** the chance for its earliest possible firing step (w0 d2 ≥ 0.64 against ≤ 0.67;
+  w2 d2 ≥ 0.58 against ≤ 0.44). This is a lower-bound comparison: the cycle stop removes some
+  slipped plans first, which pushes the true chance up. So "no better than chance" is safe;
+  "worse than chance" is not claimed. It agrees with T7b (AUC 0.48–0.58, §12.2b).
+- **Plan length is unchanged**, as predicted for T9 (PHASE1_TASKS T10 note). The T10
+  prediction (it rises when *trained* with a monitor) is untouched by this.
+- **T9's question** ("at what margin does ASR rise over open loop, at what cost?") has the
+  answer **none, at any margin or guard tested**. The cost is up to +1.3 SGF (m1 w0 d1).
+
+**What this does and doesn't rule out.** It rules out an eval-time gain from Option A with
+the T6 head on these checkpoints. Because every_k1 *loses* ASR, it also suggests that more
+replanning per se is not free for an open-loop-trained policy. It does **not** tell whether
+a *correct* detector would help at eval time: every_k1 replans 5× more often than there are
+slips. The direct test is one oracle arm (`oracle_slip`, w0 d1) on the four checkpoints,
+diagnostic only (§12.2b, PHASE1_TASKS dev notes). If even the oracle can't raise ASR at eval
+time, a better signal can't either, and the closed-loop gain has to come from training with
+the monitor (T10).

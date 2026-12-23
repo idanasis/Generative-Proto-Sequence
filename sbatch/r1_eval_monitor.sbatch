@@ -35,7 +35,10 @@
 #                    ~3.3 actions, and w2/d2 can only cut plans of >= 4 actions, after action 3
 #                    (T8 first run: 0.21 replans/ep against ~9 slips/ep). w0/d1 is the only
 #                    setting with a real window.
-# No oracle arm, by decision: the oracle is a diagnostic only (PHASE1_TASKS.md dev notes).
+# No oracle arm by default: the oracle is a diagnostic only (PHASE1_TASKS.md dev notes).
+#   oracle_w0_d1     OPT-IN only (name it in the 3rd argument; not in the default 10). Cuts on
+#                    the env's true slip flag. Asks whether a CORRECT detector would help at
+#                    eval time (EVIDENCE.md 12.3). Not a baseline; its FA count must be 0.
 #
 # WHY THE CONFIGURATION IS FIXED
 # ------------------------------
@@ -125,6 +128,7 @@ declare -A ARMS
 ORDER=(open_loop every_k1)
 ARMS[open_loop]="--replan_monitor off"
 ARMS[every_k1]="--replan_monitor every_k --replan_every_k 1"
+ARMS[oracle_w0_d1]="--replan_monitor oracle_slip --replan_warmup 0 --replan_debounce 1 --replan_margin 0"   # opt-in, not in ORDER
 for M in 1 2; do
     [ "${M}" = 1 ] && MV="${M1}" || MV="${M2}"
     for W in 0 2; do
@@ -140,7 +144,7 @@ if [ -n "${ONLY}" ]; then
     KEEP=()
     for NAME in ${ONLY//,/ }; do
         if [ -z "${ARMS[${NAME}]+x}" ]; then
-            echo "ERROR: unknown arm '${NAME}'. Arms: ${ORDER[*]}"
+            echo "ERROR: unknown arm '${NAME}'. Arms: ${ORDER[*]} oracle_w0_d1"
             exit 1
         fi
         KEEP+=("${NAME}")

@@ -651,3 +651,16 @@ Deterministic / stochastic pass:
   - Fix: `export CUBLAS_WORKSPACE_CONFIG=:4096:8` in `r1_eval_monitor.sbatch`. Keeping
     determinism on (rather than `--no-torch_deterministic`) keeps the remaining arms'
     settings identical to the arms already run on CPU.
+- **Finished (25832652–55, GPU, 0 tracebacks, 0.14–1.43 h).** All 40 arms present.
+  Result in `EVIDENCE.md` §12.3: open loop reproduces T0; `embedding_a` gives no measurable
+  change (ASR Δ +0.004 mean, false-alarm share at/above chance); `every_k1` *lowers* ASR on
+  all four checkpoints (−0.05 mean); plan length unchanged.
+- Chance for the false-alarm share is calibrated from `every_k1` (cut after 1 action:
+  FA share 0.816 = P(no slip in one step)), giving ≈ 0.816ⁿ after n actions. The cycle stop
+  makes this a lower bound, so the claim is only "no better than chance".
+- **Added an opt-in `oracle_w0_d1` arm** (3rd argument only; not in the default 10). It's
+  the one-time oracle comparison the user allowed: it tests whether a correct detector would
+  help at eval time, which decides between "improve the signal" and "go to T10". Diagnostic,
+  not a baseline.
+- The flag-off verdict lines weren't in the `tail -n 6` (the script ends with `tail` of both
+  logs). Read with `grep -A3 "compared lines"`.
