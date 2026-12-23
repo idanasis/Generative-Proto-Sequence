@@ -501,6 +501,24 @@ def compare_dicts(dict1, dict2):
     return cond
 
 
+# Phase 1 (T1): per-evaluation counts that eval_model's (widely unpacked) return tuple does not
+# carry. eval_model overwrites this at the end of every call; loggers read it right after.
+PHASE1_EVAL_STATS: dict = {}
+
+
+def count_slips(infos: dict) -> int:
+    """Slips in one plan's concatenated infos (get_reward_per_sequence's total_infos).
+
+    Non-terminal steps carry `slipped` directly. On the step that ends an episode the vector
+    env auto-resets, so that step's info -- and its `slipped` -- sit under `final_info`.
+    """
+    n = int(np.asarray(infos.get("slipped", np.empty(0)), dtype=bool).sum())
+    for info in infos.get("final_info", ()):
+        if isinstance(info, dict) and info.get("slipped", False):
+            n += 1
+    return n
+
+
 @torch.no_grad()
 def eval_model(
     cfg: Config,
@@ -536,6 +554,10 @@ def eval_model(
     episodic_returns: list[float] = []
     episodic_successes = []
     episodic_num_decoder_generations = []
+    # Phase 1 (T1): slips and cycle stops per episode, over ALL episodes (not only successful).
+    episode_slips = episode_cycle_stops = 0
+    episodic_slips: list[int] = []
+    episodic_cycle_stops: list[int] = []
     num_decoder_generations = 0
     valid_actions_in_sequence_per_episode_list, unused_actions_in_sequence_per_episode_list = [], []
     avg_valid_actions_in_sequences_list, avg_unused_actions_in_sequences_list = [], []
@@ -604,6 +626,12 @@ def eval_model(
             current_env=envs, act_list=actions, old_state=obs_info['agent_xy'][0], visited_positions_stats=visited_positions_stats if verbose_stats else None)
         num_decoder_generations += 1
 
+        # Phase 1 (T1). A plan that executed fewer actions than it had, without the episode
+        # ending, was cut by the cycle check -- the only other early exit in this loop.
+        episode_slips += count_slips(infos)
+        episode_cycle_stops += int(cur_n_steps < len(actions)
+                                   and not (bool(termination[0]) or bool(truncation[0])))
+
         if verbose_stats:
             current_env_eval_stats['actions'].append(actions.tolist())
             current_env_eval_stats['forward_actions'].append(forward_actions)
@@ -652,6 +680,9 @@ def eval_model(
 
                 episodic_returns += [info["episode"]["r"]]
                 episodic_successes += [1 if is_successful else 0]
+                episodic_slips.append(episode_slips)
+                episodic_cycle_stops.append(episode_cycle_stops)
+                episode_slips = episode_cycle_stops = 0
 
                 # Only track inference times and wall-clock times for successful episodes
                 if is_successful and len(current_episode_inference_times) > 0:
@@ -714,6 +745,12 @@ def eval_model(
 
     if decoder_was_training:
         decoder.model.train()
+
+    PHASE1_EVAL_STATS.clear()
+    PHASE1_EVAL_STATS.update({
+        "mean_slips_per_episode": float(np.round(np.mean(episodic_slips), 3)) if episodic_slips else 0.0,
+        "mean_cycle_stops_per_episode": float(np.round(np.mean(episodic_cycle_stops), 3)) if episodic_cycle_stops else 0.0,
+    })
 
     if verbose_stats:
         return np.asarray(episodic_returns), np.asarray(episodic_successes), np.asarray(episodic_num_decoder_generations), \
@@ -833,6 +870,9 @@ def eval_with_pretrained_model(
     print(f"test dataset{with_critic_message}{deterministic_message} mean reward: {np.round(np.mean(episodic_returns), 3)}")
     print(f"test dataset{with_critic_message}{deterministic_message} mean success: {np.round(np.mean(episodic_successes), 3)}")
     print(f"test dataset{with_critic_message}{deterministic_message} mean num decoder generations: {np.round(np.mean(episodic_num_decoder_generations), 3)}")
+    # Phase 1 (T1): own lines, so no pre-existing log line changes (the flag-off check diffs them).
+    print(f"test dataset{with_critic_message}{deterministic_message} mean slips per episode: {PHASE1_EVAL_STATS.get('mean_slips_per_episode')}")
+    print(f"test dataset{with_critic_message}{deterministic_message} mean cycle stops per episode: {PHASE1_EVAL_STATS.get('mean_cycle_stops_per_episode')}")
     print(f"test dataset{with_critic_message}{deterministic_message} mean num valid actions in sequences per episode: {np.round(np.mean(episodic_avg_valid_actions_in_sequences), 3)}")
     print(
         f"test dataset{with_critic_message}{deterministic_message} mean num unused actions in sequences per episode: {np.round(np.mean(episodic_avg_unused_actions_in_sequences), 3)}")
@@ -956,6 +996,7 @@ def perform_evaluation(
             print(f"{print_msg_prefix} mean reward: {mean_reward}")
             print(f"{print_msg_prefix} mean success: {mean_success}")
             print(f"{print_msg_prefix} mean num decoder generations: {mean_num_decoder_generations}")
+            print(f"{print_msg_prefix} mean slips per episode: {PHASE1_EVAL_STATS.get('mean_slips_per_episode')}")
             print(f"{print_msg_prefix} mean num valid actions in sequences per episode: {mean_valid_actions_in_sequences_per_episode}")
             print(f"{print_msg_prefix} mean num unused actions in sequences per episode: {mean_unused_actions_in_sequences_per_episode}")
             print(f"{print_msg_prefix} mean agent step ratio in sequences per episode: {mean_agent_step_ratio_in_sequences_per_episode}")
@@ -1135,6 +1176,9 @@ def eval_test_dataset(test_dataset: list[tuple[PositionXY, PositionXY, int]],
             f"{c_tag_name}/mean_episodic_return": np.round(np.mean(episodic_returns), 3),
             f"{c_tag_name}/mean_episodic_success": np.round(np.mean(episodic_successes), 3),
             f"{c_tag_name}/mean_num_decoder_generations": np.round(np.mean(episodic_num_decoder_generations), 3),
+            # Phase 1 (T1), from the eval_model call just above.
+            f"{c_tag_name}/mean_slips_per_episode": PHASE1_EVAL_STATS.get("mean_slips_per_episode", 0.0),
+            f"{c_tag_name}/mean_cycle_stops_per_episode": PHASE1_EVAL_STATS.get("mean_cycle_stops_per_episode", 0.0),
             f"{c_tag_name}/mean_num_valid_actions_per_sequence_in_episode": np.round(np.mean(episodic_avg_valid_actions_in_sequences), 3),
             f"{c_tag_name}/mean_num_unused_actions_per_sequence_in_episode": np.round(np.mean(episodic_avg_unused_actions_in_sequences), 3),
             f"{c_tag_name}/mean_agent_step_ratio_per_sequence_in_episode": np.round(np.mean(episodic_avg_agent_step_ratio_in_sequences), 3),
@@ -1817,6 +1861,7 @@ def train(cfg: Config, run_name: str, writer: SummaryWriter, log_dir: str):
     global_step = 0
     episode_reward = 0
     episode_steps = 0
+    episode_slips = 0  # Phase 1 (T1)
 
     while global_step < cfg.total_timesteps:
         # ALGO LOGIC: put action logic here
@@ -1884,6 +1929,7 @@ def train(cfg: Config, run_name: str, writer: SummaryWriter, log_dir: str):
 
             # Execute a single step in the environment
             next_obs, reward, termination, truncation, infos = envs.step(np.array([current_action.cpu()]))
+            episode_slips += count_slips(infos)  # Phase 1 (T1)
 
             # Apply penalty for invalid actions if this is the first step
             if current_action_idx == 0 and is_invalid_action:
@@ -2553,6 +2599,9 @@ def train(cfg: Config, run_name: str, writer: SummaryWriter, log_dir: str):
                 writer.add_scalar("charts/episodic_return", episode_reward, global_step)
                 writer.add_scalar("charts/episodic_length", episode_steps, global_step)
                 writer.add_scalar("charts/episodic_decisions", episode_decoder_generations, global_step)
+                # Phase 1 (T1): tensorboard only -- the global_step print above is left as is,
+                # because the flag-off check compares it line for line.
+                writer.add_scalar("charts/episodic_slips", episode_slips, global_step)
 
                 # Verbose logging if configured
                 if not exploration and global_step - verbose_last_global_step > cfg.verbose_steps_interval and episode_steps < 30:
@@ -2574,6 +2623,7 @@ def train(cfg: Config, run_name: str, writer: SummaryWriter, log_dir: str):
                 episode_reward = 0
                 episode_steps = 0
                 episode_decoder_generations = 0
+                episode_slips = 0  # Phase 1 (T1)
                 all_actions = []
 
                 # Reset environment

@@ -457,6 +457,15 @@ class SimpleGridEnv(Env):
 
         self.step_count += 1
 
+        # Phase 1 (T1): where the INTENDED action would take the agent, by the same move rule
+        # as below. Pure arithmetic -- it must not draw from self.np_random, or the noise
+        # stream (and every run's trajectory) would change.
+        r0, c0 = self.agent_xy
+        idr, idc = self.MOVES[action]
+        intended_xy = (r0 + idr, c0 + idc)
+        if not (self.is_in_bounds(*intended_xy) and self.is_free(*intended_xy)):
+            intended_xy = (r0, c0)
+
         # Apply stochastic effects to get the actual action
         actual_action = self._apply_stochastic_action(action)
         
@@ -483,7 +492,14 @@ class SimpleGridEnv(Env):
 
         self.render()
 
-        return self.encode(), self.reward, self.done, False, self.get_info()
+        # Phase 1 (T1) ground truth for "a deviation happened". A noisy action that happens to
+        # land where the intended one would have (same move, or both blocked) is NOT a slip.
+        # Covers random, sticky and slippery noise alike, since it compares positions.
+        info = self.get_info()
+        info["slipped"] = tuple(self.agent_xy) != tuple(intended_xy)
+        info["intended_action"] = int(action)
+        info["actual_action"] = int(actual_action)
+        return self.encode(), self.reward, self.done, False, info
 
     def parse_obstacle_map(self, obstacle_map) -> np.ndarray:
         """

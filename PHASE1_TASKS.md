@@ -59,7 +59,7 @@ added and decided along the way is logged in
 | T4 BFS step distances | **done** | `checks/check_t4_grid_bfs.py` 9/9 on the cluster (`8842476`) |
 | T6 Target head | **done (dev checkpoints)**: `room_v1` passes; `obstacles_25p` passes on MSE only | Held-out MSE 0.53× / 0.63× the φ(s₀) baseline; `hidden+start` kept on both. `EVIDENCE.md` §12.2. Heads in `runs/<dev run>/target_head.pt` | `checks/check_t6_target_head.py` 12/12 (`5658931`). Two startup crashes fixed (25668189/90, 25668328/29). Smoke test on 3 pairs passed (`96a1a78`) |
 | T7 BFS check (decision point) | **done: gate FAILS on both maps** (25677196 / 25677197) | Spearman (≤ 5 steps) **0.20** `room_v1`, **0.16** `obstacles_25p`, against ≥ 0.7. One step ≈ half the distance range, and target error ≈ 1.1–1.2 × m1. Per the rule: temporal-distance task (doc 4.3) before T8. **Decision: try minimal changes first**: `bfs_check.py --sweep` (every actor layer × euclid/cosine). `EVIDENCE.md` §12.2 |
-| T1 `slipped` flag + counts | not started | |
+| T1 `slipped` flag + counts | **code written, check not run** | Env info `slipped`/`intended_action`/`actual_action`, no RNG draw; eval slips and cycle stops per episode, training `charts/episodic_slips`. `checks/check_t1_slipped.py`. New log lines only |
 | T3 Monitor scaffold | not started | |
 | T8 `embedding_a` monitor | not started | |
 | T9 Eval-time closed loop | not started | blocked on T0 checkpoints |

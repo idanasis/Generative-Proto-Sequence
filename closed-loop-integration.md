@@ -423,3 +423,36 @@ T7's ρ is only a proxy for that.
     the whole story; there's no second unseeded source. **T1 and T3 are unblocked.**
   - Fix: `norm()` in `r_flagoff_check.sbatch` now drops any line mentioning time or
     seconds. The next run of the check should print `IDENTICAL` with no code change.
+
+## T1: `slipped` flag + counts
+
+- **Env** (`simple_grid_levels.py`, `step()`): before the move, `intended_xy` is computed with
+  the same move rule as the move itself. It's pure arithmetic and **draws nothing from
+  `np_random`**, so the noise stream and every trajectory are unchanged. `step()`'s info now
+  has `slipped` (actual cell ≠ intended cell, so a noisy action landing in the same place is
+  not a slip), `intended_action` and `actual_action`. `get_info()` (and `agent_xy`) is
+  unchanged. It covers random, sticky and slippery noise, since it compares positions.
+- **Counting** (`gps_simplegrid_levels.py`):
+  - `count_slips(infos)` sums `slipped` and adds the terminal step's flag from `final_info`
+    (vector-env autoreset).
+  - `eval_model`: slips per plan from `total_infos`. A **cycle stop** = the plan executed
+    fewer actions than it had and the episode didn't end (the only other early exit there).
+    Per-episode counts cover **all** episodes, not only successful ones. Means go to a
+    module-level `PHASE1_EVAL_STATS` (overwritten per call), because `eval_model`'s return
+    tuple is unpacked in several places and is left unchanged.
+  - Logged: test summary lines `... mean slips per episode` and `... mean cycle stops per
+    episode`; validation/train summary `... mean slips per episode`; `test_metrics` keys
+    `<tag>/mean_slips_per_episode` and `<tag>/mean_cycle_stops_per_episode` (so also
+    tensorboard and the wandb summary mirror); training `charts/episodic_slips`
+    (tensorboard).
+- **Rule kept: no existing log line changes.** New numbers go on new lines. The flag-off
+  check diffs `global_step` / success / reward lines, and the new lines match none of its
+  patterns.
+- Check: `checks/check_t1_slipped.py` (no torch, seconds). It covers: noise 0 → never a slip
+  and every move follows the rule; random 1.0 on `16x16_empty` → slip rate in [0.5, 0.8];
+  sticky only, slippery only, and random 0.25 each produce slips, with `slipped` == "moved
+  off the rule"; `info['agent_xy']` == `env.agent_xy`; **noise stream untouched** (the
+  trajectory equals an independent replay of the original noise draws, same seed).
+  - *Result:* pending (cluster).
+- Not yet done: an end-to-end eval showing nonzero slips with noise and 0 without (T1's
+  "done when").
