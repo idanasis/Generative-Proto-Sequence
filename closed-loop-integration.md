@@ -720,3 +720,6 @@ Deterministic / stochastic pass:
 - check_t3b first run (25838763) crashed in Config: total_steps_e (1000) > total_timesteps
   (800). Fixed: 1,000 steps (updates start only after learning_starts = 1000, so still none).
   The T10d check's settings (1500 / 300 / 300) already satisfy the rule.
+- check_t3b second run crashed at the end of training: `runs/check_t3b_off` didn't exist
+  (the `__main__` SummaryWriter creates `runs/<run>/`; the checks wrote to a temp dir). The
+  monitor-off run had trained through. Both checks now open their writer at `runs/<run>`.

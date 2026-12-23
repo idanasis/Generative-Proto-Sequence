@@ -77,7 +77,7 @@ monitor_mod.ReplanMonitor.should_replan = should
 
 cfg = tyro.cli(gps.Config, args=ARGS)
 gps.set_seed(seed=cfg.seed, deterministic_torch=cfg.torch_deterministic)
-writer = SummaryWriter(tempfile.mkdtemp(prefix="check_t10d_"))
+writer = SummaryWriter(f"runs/{RUN}")  # creates runs/<run>/, where train() saves models
 gps.train(cfg, RUN, writer, tempfile.mkdtemp())
 writer.close()
 
