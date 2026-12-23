@@ -643,3 +643,11 @@ Deterministic / stochastic pass:
     can be finished without redoing arms already completed (unknown names are rejected).
     Completed arms' numbers are taken from the first submission's logs; CPU vs GPU
     floating-point differences are negligible next to the unseeded eval noise.
+- **Resubmission with `--cuda` (25832196–99) crashed at once in every arm**: `RuntimeError:
+  Deterministic behavior was enabled ... CuBLAS ... set CUBLAS_WORKSPACE_CONFIG`.
+  `eval_checkpoint.py` keeps `torch_deterministic=True`. On CPU that's harmless; on CUDA it
+  requires that variable. (Training sbatch files pass `--no-torch_deterministic`, so they
+  never hit it.) The `TypeError: 'NoneType'` that follows is the knock-on.
+  - Fix: `export CUBLAS_WORKSPACE_CONFIG=:4096:8` in `r1_eval_monitor.sbatch`. Keeping
+    determinism on (rather than `--no-torch_deterministic`) keeps the remaining arms'
+    settings identical to the arms already run on CPU.

@@ -74,6 +74,11 @@
 module load anaconda
 source activate gps_env
 
+# eval_checkpoint.py keeps Config's torch_deterministic=True (as the CPU arms of the first
+# submission ran). On CUDA, deterministic cuBLAS then requires this, or every arm dies at its
+# first matmul (job 25832196-99: RuntimeError ... CUBLAS_WORKSPACE_CONFIG).
+export CUBLAS_WORKSPACE_CONFIG=:4096:8
+
 MAP="$1"
 RUN_NAME="$2"
 ONLY="$3"
