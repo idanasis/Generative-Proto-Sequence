@@ -61,7 +61,7 @@ added and decided along the way is logged in
 | T7 BFS check (decision point) | **done: gate FAILS on both maps** (25677196 / 25677197) | Spearman (≤ 5 steps) **0.20** `room_v1`, **0.16** `obstacles_25p`, against ≥ 0.7. One step ≈ half the distance range, and target error ≈ 1.1–1.2 × m1. Per the rule: temporal-distance task (doc 4.3) before T8. **Decision: try minimal changes first**: `bfs_check.py --sweep` (every actor layer × euclid/cosine). `EVIDENCE.md` §12.2 |
 | T1 `slipped` flag + counts | **done** (flag-off run still to do): check 15/15; end-to-end eval slips 8.8–9.2/ep at noise 0.25, 0.0 at noise 0 | Env info `slipped`/`intended_action`/`actual_action`, no RNG draw; eval slips and cycle stops per episode, training `charts/episodic_slips`. `checks/check_t1_slipped.py`. New log lines only |
 | T3 Monitor scaffold | **part A written** (eval loop): `monitor.py` with pluggable signals (`every_k`, `oracle_slip`, `revisits`; T8 registers learned ones), guards, replan/false-alarm counts. Logic check 19/19. **Part B** (training loop + buffer fix) before T10 |
-| T8 `embedding_a` monitor | **written, not run** | Option A signal in T3's scaffold: d = ‖φ(s) − ĝ‖, ĝ from the T6 head; `--replan_monitor embedding_a --target_head_path ... --replan_margin m1` |
+| T8 `embedding_a` monitor | **runs; done-when half met** (100-pair check): with the plan's guards (warm-up 2, debounce 2) it barely fires (0.21/ep under noise vs ~9 slips), because ~3.3-action plans leave no window. T9's warm-up 0 / debounce 1 cell is the real test | Option A signal in T3's scaffold: d = ‖φ(s) − ĝ‖, ĝ from the T6 head; `--replan_monitor embedding_a --target_head_path ... --replan_margin m1` |
 | T9 Eval-time closed loop | not started | blocked on T0 checkpoints |
 | T10 Train with monitor | not started | |
 | T11 Write-up | not started | |
@@ -308,6 +308,25 @@ pick one, state why in the sbatch header). Two seeds per map.
 
 **Done when.** Test numbers next to T0 and T9 in `EVIDENCE.md` §12.4: does training with the
 monitor beat evaluating with it?
+
+**Prediction, recorded 2026-12-23, before any T9/T10 number exists.** Mean plan length (valid
+actions per sequence) **rises** when the actor is *trained* with a working monitor, relative to
+T0 at the same noise.
+- *Why:* the frozen decoder alone emits 6.68 ± 2.70 actions from random z (`EVIDENCE.md`
+  §11.3), but the trained actor steers z to ~3.1–3.5. Noise shortens plans further (3.46 →
+  3.34 on `room_v1`, 3.35 → 3.18 on `obstacles_25p`; seed spread 0.013–0.026). One reading:
+  without mid-plan correction, long open-loop plans are a liability, so the actor buys safety
+  with short plans. If a monitor can rescue a plan mid-way, that pressure goes away.
+- *Hypothesis, not established.* Other explanations fit the noise-shortening too (how plan
+  value is scored, the different states visited under noise). This prediction is its test.
+- *Not a T9 prediction.* In T9 the actor is frozen (T0's checkpoint), and the monitor only
+  decides when to replan. Expected at evaluation time: plan length **about unchanged**
+  (it can shift only through the states visited).
+- *Measured on:* plan length, seed spread 0.013–0.026 (`EVIDENCE.md` §12.1, on `main`),
+  i.e. much finer than ASR's 0.094 floor.
+- *To verify first:* whether `--min_lengths_per_head 4` really pushes plan length up when
+  the decoder is frozen. That's claimed in the other session's reading; not checked in the
+  code.
 
 ---
 

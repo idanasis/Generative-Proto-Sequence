@@ -561,10 +561,12 @@ Deterministic / stochastic pass:
 - **T3 part A verified end to end.** The oracle has exactly 0 false alarms, so the
   replan/false-alarm wiring is right. `every_k=1` replans after nearly every action. Cycle
   stops are 0 under both (the monitor's exit comes first).
-- **Even replanning exactly at slips doesn't move success** (+0.03 / −0.04, inside the
-  0.094 floor at 100 pairs). Plausible: ~3-action plans end within a step or two of a slip
-  anyway. Consistent with T0's advice to judge on SGF/PER, not ASR. One checkpoint,
-  100 pairs, so a pointer, not a result. (Oracle = diagnostic; not a T9 row.)
+- **Oracle success +0.03 / −0.04: no LARGE effect at n = 100. NOT "replanning doesn't
+  help".** At 100 episodes the SE of a success rate is ~0.05 (~0.07 for a difference), and
+  the project's floor at 100 pairs is 0.094, so a real gain of 0.05–0.10 would be invisible.
+  These runs are wiring checks. The effect question is T9's: full 1,000-pair test set, all
+  4 T0 checkpoints, judged on SGF/PER (the axes T0 measured as 10–100× above seed noise).
+  (Oracle = diagnostic; not a T9 row.)
 - `every_k=1` hurts the deterministic pass (0.54 → 0.40) and triples SGF.
 - **Fix: replans vs SGF covered different episodes.** SGF ("num decoder generations") only
   counts finished episodes (`not truncation`), while replans and false alarms counted all
@@ -572,3 +574,43 @@ Deterministic / stochastic pass:
   generations. Added `mean_replans_per_finished_episode` and
   `mean_false_alarms_per_finished_episode`, on the same episodes as SGF, so replans ≤
   generations. The all-episode versions are kept. Same logging places.
+
+## T8 first run: `embedding_a` with the plan's default guards
+
+`astral-salad-154`, 100 test pairs, m = this checkpoint's m1, warmup 2, debounce 2. Jobs
+25820821 (noise 0) / 25820822 (noise 0.25). Stochastic pass:
+
+| | noise 0 | noise 0.25 |
+|---|---|---|
+| slips/ep | 0.0 | 8.85 |
+| replans/ep (all / finished) | 0.42 / 0.23 | **0.21 / 0.10** |
+| false alarms/ep (all / finished) | 0.42 / 0.23 | 0.13 / 0.067 (62% of replans) |
+| success | 0.60 | 0.62 (off: 0.60) |
+| PER | 0.387 | 0.327 |
+
+- Runs end to end. T8's done-when is **half met**: rarely fires without noise (✓), but it does
+  **not** fire more under noise (0.21/ep against ~9 slips/ep), nor mostly after slips (62%
+  false alarms) (✗).
+- **Structural cause: the guards leave no window on short plans.** Mean plan ≈ 3.3 actions,
+  and the monitor never fires after the last one. Warm-up 2 means no firing before action 3;
+  debounce 2 means the condition must also hold after action 2. So only plans of ≥ 4 actions
+  can be cut, and only after action 3. Plan doc §4.4's guards assume longer plans.
+- For T9: its guard grid (warmup 0/2 × debounce 1/2) includes **warmup 0 / debounce 1**,
+  the only setting with a real window (it can fire after action 1 or 2). That's where the
+  signal's quality (T7b: AUC ≈ 0.5) will show, as false alarms.
+- 100 pairs, one checkpoint: a check, not a result.
+- **Plan length on the 6 checkpoints** (T6 fit logs, noise-free rollouts, complete plans):
+  mean **3.12–3.45**, min 1, max 8–9. The decoder can emit up to 10 actions (from random z
+  it averages 6.7 ± 2.7, `EVIDENCE.md` §11.3), but the trained actors choose ~3. So the
+  "no window for the default guards" finding holds for these maps and levels 1–14.
+  - Open: plan length at levels 20–30 (the paper's range). `EVIDENCE.md` §11.9 cites
+    "levels-20–30 figures in §11.3", but §11.3 has none (a dangling reference). The frozen
+    GPT levels 20–30 run (RESULTS Table 7) has it in its log.
+  - Open: the share of plans with ≥ 4 actions (the only ones the default guards can cut),
+    from `slip_check/steps.csv` (`plan_len`).
+- **Prediction recorded under T10** (user, from the other session's reading of §12.1):
+  plan length rises when **training** with a working monitor; about unchanged at
+  evaluation time (T9, frozen actor). It's a hypothesis (actor keeps plans short for safety
+  under noise), with alternatives noted; the `min_lengths_per_head` claim is still to
+  verify. Coordination: the other session should not use §12.3 (reserved for T9); suggest
+  §12.1b.
