@@ -1605,7 +1605,7 @@ noise 0.25 unless stated. Open-loop test ASR: **0.576 / 0.632** (`room_v1`), **0
 | T7b | does any cheap signal detect a real slip? | **no embedding signal does**: AUC **0.48–0.58**, even exact coordinates. Only the grid-specific "revisited a cell" signal is above chance (0.64–0.68) | §12.2b |
 | T8 | does the monitor fire with the plan doc's guards (warm-up 2, debounce 2)? | barely (0.21/episode vs ~9 slips): ~3.3-action plans leave no window. Warm-up 0 / debounce 1 is the only usable setting | `PHASE1_TASKS.md` T8 |
 | T9 | does replanning at **test time** help a policy trained open loop? | **no**. Monitor: ASR Δ **+0.004** (noise), false alarms at chance. Replan after every action: ASR **−0.05** on all 4. **Perfect slip detector (oracle, diagnostic): +0.008** — so no detector can help at test time here. Plan length unchanged | §12.3 |
-| T10 | does **training** with replanning change the policy? | **partial** — oracle `room_v1` (2 seeds): ASR **0.698 vs 0.607** (same oracle at test only), PER up, SGF down — suggestive, at the noise floor. **Plan length unchanged** (prediction not supported so far). Embedding and `obstacles_25p` pending | §12.4 |
+| T10 | does **training** with replanning change the policy? | **partial** — oracle `room_v1` (2 seeds): the trained policy is better **even with the monitor off**: ASR **0.694 vs T0's 0.604**, fewer plan generations (SGF 10.9 vs 11.6), PER up — suggestive (2 seeds, at the noise floor). **Plan length unchanged** (prediction not supported so far). Embedding and `obstacles_25p` pending | §12.4 |
 
 **The thesis-level reading so far.** On these maps and plan lengths, replanning added at test
 time cannot pay: plans are ~3 actions, so a cut saves at most 1–2 stale actions, and the
@@ -1614,7 +1614,10 @@ detect slips: the bottleneck is the predicted target ĝ and the end-state rule, 
 embedding (even exact coordinates fail with this rule). What remains open is whether an
 agent *trained* with replanning available learns a different policy — e.g. **longer plans**,
 the T10 prediction recorded before any T9/T10 number (`PHASE1_TASKS.md` T10). T10 tests it
-with a perfect detector (upper bound) and with Option A.
+with a perfect detector (upper bound) and with Option A. **First answer (oracle, `room_v1`,
+2 seeds): yes, a better policy — it succeeds more often even with the monitor switched off
+at test — but not through longer plans.** Still to confirm on `obstacles_25p` and with
+Option A.
 
 **Engineering state.** Every new behaviour is behind a default-off flag. Flag-off runs are
 **bit-identical** to `main` for all Phase 1 code, T10 included (three checks: 421, 422 and
@@ -1944,6 +1947,7 @@ test, 1,000 pairs, noise 0.25, oracle on (stochastic pass).
 | T0 policy, open loop (§12.3) | 0.576 / 0.632 | 11.93 / 11.33 | .316 / .349 | 3.29 / 3.33 | — |
 | T0 policy + oracle at test only (T9, §12.3) | 0.577 / 0.636 | 13.74 / 13.35 | .321 / .342 | 3.31 / 3.33 | 4.47 / 0 · 4.39 / 0 |
 | **trained with oracle, oracle at test (T10)** | **0.730 / 0.666** | **12.40 / 12.86** | **.373 / .364** | 3.36 / 3.30 | 4.24 / 0 · 4.18 / 0 |
+| **trained with oracle, monitor OFF at test (T10f)** | **0.726 / 0.662** | **10.92 / 10.87** | **.355 / .358** | 3.36 / 3.31 | — |
 
 - **ASR rises when the oracle is available in training:** mean 0.698 vs 0.607 with the same
   oracle at test time only (+0.09); both T10 seeds are above both T0 seeds. But it is 2 seeds
@@ -1955,7 +1959,19 @@ test, 1,000 pairs, noise 0.25, oracle on (stochastic pass).
   supported so far**: the policy uses replanning without choosing longer plans.
 - Wiring as expected: 0 false alarms, ~4.2 oracle replans per finished episode; slips per
   episode 7.8 / 8.4 (T0: 9.4 / 8.6), fewer because episodes are shorter.
-- **Still missing for this pair: the monitor-off test** (T10f, jobs 26222055/57) — is the
-  trained *policy* better on its own, or only with the oracle available?
+- **The gain is in the policy itself, not in replanning at test time** (T10f, monitor-off
+  test, jobs 26222055/57, 0.12 / 0.15 h on CPU). With the oracle switched **off**, the
+  oracle-trained policy scores **0.726 / 0.662** — the same as with it on (0.730 / 0.666) —
+  against T0's open loop **0.576 / 0.632** (mean **0.694 vs 0.604, +0.09**). It also needs
+  fewer plan generations than T0 (SGF **10.92 / 10.87** vs 11.93 / 11.33, both seeds below
+  both T0 seeds) and takes slightly more direct paths (PER .355 / .358 vs .316 / .349).
+  Switching the oracle on at test adds nothing on top (as in T9).
+- **Reading.** Replanning during *training* produced a better *open-loop* policy — one that
+  needs no monitor when deployed. Candidate mechanisms (not tested): cut plans give the replay
+  buffer more transitions from post-slip states, and recovering from slips gets more training
+  episodes to the goal (more reward signal). Note the oracle used here only in training reads
+  the simulator's slip flag — privileged information that is available in simulation and not
+  needed at test time. Same caveat as above: 2 seeds, +0.09 is at the noise floor; the
+  `obstacles_25p` pair and the embedding runs are the test.
 
 *Pending: embedding `room_v1` (~02:00 2026-12-30), then both `obstacles_25p` pairs.*

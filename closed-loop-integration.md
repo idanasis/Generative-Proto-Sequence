@@ -815,3 +815,7 @@ Deterministic / stochastic pass:
   (26214199/200 exited at once). Fixed with `| head -1`; the 6 pending jobs resubmitted as
   26221959-63, 65 (deps 73-78). The two oracle `room_v1` evals submitted directly (their
   training had ended, and Slurm rejects dependencies on purged jobs): 26222055/57.
+- **T10f oracle `room_v1` (26222055/57, CPU, 7-9 min each):** monitor OFF, the oracle-trained
+  policies score ASR 0.726 / 0.662 (≈ their oracle-on 0.730 / 0.666), SGF 10.92 / 10.87, PER
+  .355 / .358, plan length 3.36 / 3.31; T0 open loop 0.576 / 0.632. The gain is in the policy,
+  not in test-time replanning. → `EVIDENCE.md` §12.4.
