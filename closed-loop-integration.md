@@ -819,3 +819,8 @@ Deterministic / stochastic pass:
   policies score ASR 0.726 / 0.662 (≈ their oracle-on 0.730 / 0.666), SGF 10.92 / 10.87, PER
   .355 / .358, plan length 3.36 / 3.31; T0 open loop 0.576 / 0.632. The gain is in the policy,
   not in test-time replanning. → `EVIDENCE.md` §12.4.
+- **Plan length at levels 20–30 (the open item from T8), from existing logs:** frozen GPT
+  1,192 3.96 (24465044, ASR 0.616), end-to-end GPT 3.0 (24465283), GPT 3.30 (24465285), MLP
+  1.1–2.5 (24465045/284, 25018624, 25584076/77); all `room_v1`, noise 0. Plans barely grow
+  with path length, so a levels-20–30 T9 isn't worth the GPU time. Proposed instead: a
+  2-turn pretraining corpus (`transitions_left=2`) to get longer plans. → `EVIDENCE.md` §12.0.

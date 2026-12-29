@@ -518,6 +518,10 @@ replanning). Neither is a baseline.
 - **Temporal-distance term** (doc 4.3) — only if T7's correlation is low.
 - **Goal term** L_goal (doc 4.1) — optional; needs a "goal-state" observation (agent placed
   on the goal cell) embedded with `Actor.embed`, and a small λ.
+- **Longer plans via a 2-turn pretraining corpus** (`transitions_left=2`). Plans are ~3–4
+  actions at every horizon we have (levels 20–30: 3.96, `EVIDENCE.md` §12.0), because the
+  corpus holds only straight lines and single turns. Test-time replanning can only pay once
+  plans are long enough to have something left to cut.
 - **Option B, small world model** (doc 4.2) — encoder E + predictor P trained
   self-predictively on replay data, P rolled through the plan for the target. A separate task
   set once Option A has Phase 1 numbers to beat.

@@ -1629,8 +1629,15 @@ T4 9/9, T5 9/9, T6 12/12, T10a/b buffer 7/7, T10d online head 7/7).
   never a baseline.
 - No noisy test number in this repo repeats exactly (eval envs reset unseeded); "reproduces"
   means within noise. ASR SE ≈ 0.016 per arm at 1,000 pairs.
-- `room_v1`/`obstacles_25p` at levels 1–14 give ~3-action plans; whether longer-plan regimes
-  (levels 20–30, the paper's range) change T9's answer is untested.
+- **Longer paths don't give longer plans.** At levels 20–30 (the paper's range, paths 2–3×
+  longer), existing noise-free `room_v1` runs plan **3.96** actions (frozen GPT 1,192, job
+  24465044; ASR 0.616), 3.0 (end-to-end GPT, pinned) and 1.1–2.5 (MLP runs), vs ~3.3 at
+  levels 1–14. The agent chains more short plans instead. So a levels-20–30 repeat of T9
+  would very likely give the same answer. The limiter is the decoder's pretraining corpus —
+  straight lines and single L-turns only (`RESULTS.md`, "Why the band") — so plans are short
+  by construction. **A corpus with two turns per sequence (`transitions_left=2`, 400 → 2,320
+  sequences) is the lever for a regime where cutting a plan mid-way can pay** (and for
+  adaptive plan length). Proposed next step, not run.
 
 ### 12.2 Target head (T6) and BFS check (T7) — development and T0 checkpoints
 
