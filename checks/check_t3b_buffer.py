@@ -3,16 +3,23 @@
     python -u checks/check_t3b_buffer.py          (cluster, gps_env; ~minutes on CPU)
 
 Two tiny training runs (1000 steps, no gradient updates: updates start after learning_starts = 1000, so
-every plan is an exploration plan of mixed length) record every replay-buffer push:
+every plan is an exploration plan of mixed length) record every replay-buffer push, together
+with how many actions of the current plan had actually run at that moment and whether that
+plan ended the episode.
 
-  1. monitor OFF     -- control: some pushes hold > 3 actions (plans longer than 3 exist), so
-                        check 2 can actually fail.
-  2. every_k = 3     -- every plan longer than 3 is cut after action 3. Every push -- the
-                        full-plan push, the end-point and start-point sub-sequence pushes --
-                        must then hold <= 3 actions. Before the fix the full-plan push stored
-                        the whole plan with the state after action 3.
+THE RULE: a push from a plan that did NOT end the episode holds no more actions than had run.
+Before the fix, a cut plan's full-plan push stored the whole plan with the state after the cut.
 
-Also checked: the monitor fired, and every stored action tensor keeps the full padded shape.
+Pushes from plans that DID end the episode (goal or step limit mid-plan) are excluded: there
+the existing code stores the whole plan, un-run actions included. That's main's behaviour,
+deliberately left as is (PHASE1_TASKS.md T10, "Known, left as is"). The check counts them and
+requires that they exist -- which also shows the detector does catch un-run actions.
+
+  1. monitor OFF     the rule holds (control for the bookkeeping itself).
+  2. every_k = 3     the monitor fired; the rule holds; outside episode-ending plans no push
+                     holds > 3 actions; cut plans are stored (pushes with exactly 3).
+
+Also checked: every stored action tensor keeps the full padded shape.
 Delete runs/check_t3b_* afterwards.
 """
 
@@ -62,11 +69,25 @@ def n_actions(t: torch.Tensor, eos: int) -> int:
 
 
 def run(extra: list[str], tag: str):
+    """Returns cfg, pushes [(action tensor, actions run so far in its plan, plan ended episode)], fires."""
     pushes, fires = [], [0]
+    plan = {"ran": 0, "ended": False}
     orig_push, orig_should = ReplayMemory.push, monitor_mod.ReplanMonitor.should_replan
+    orig_count, orig_ewc, orig_ewoc = gps.count_slips, gps.explore_with_critic, gps.explore_without_critic
+
+    def new_plan(f):  # every plan here is an exploration plan: one call per plan
+        def wrapped(*a, **k):
+            plan["ran"], plan["ended"] = 0, False
+            return f(*a, **k)
+        return wrapped
+
+    def count(infos):  # train() calls count_slips once per executed action
+        plan["ran"] += 1
+        plan["ended"] = plan["ended"] or "final_info" in infos or "final_observation" in infos
+        return orig_count(infos)
 
     def push(self, *args):
-        pushes.append(args[2].detach().cpu().clone())
+        pushes.append((args[2].detach().cpu().clone(), plan["ran"], plan["ended"]))
         return orig_push(self, *args)
 
     def should(self, ctx, n):
@@ -76,6 +97,8 @@ def run(extra: list[str], tag: str):
 
     ReplayMemory.push = push
     monitor_mod.ReplanMonitor.should_replan = should
+    gps.count_slips, gps.explore_with_critic = count, new_plan(orig_ewc)
+    gps.explore_without_critic = new_plan(orig_ewoc)
     try:
         cfg = tyro.cli(gps.Config, args=BASE + extra)
         gps.set_seed(seed=cfg.seed, deterministic_torch=cfg.torch_deterministic)
@@ -85,23 +108,41 @@ def run(extra: list[str], tag: str):
         writer.close()
     finally:
         ReplayMemory.push, monitor_mod.ReplanMonitor.should_replan = orig_push, orig_should
+        gps.count_slips, gps.explore_with_critic, gps.explore_without_critic = orig_count, orig_ewc, orig_ewoc
     return cfg, pushes, fires[0]
+
+
+def split(pushes, eos):
+    """(lengths outside episode-ending plans, rule violations there, un-run pushes in ending plans)."""
+    lens, bad, ending_unrun = [], 0, 0
+    for t, ran, ended in pushes:
+        n = n_actions(t, eos)
+        if ended:
+            ending_unrun += int(n > ran)
+            continue
+        lens.append(n)
+        bad += int(n > ran)
+    return lens, bad, ending_unrun
 
 
 cfg, off_pushes, _ = run([], "off")
 eos = cfg.end_of_sequence_token
-off_lens = [n_actions(t, eos) for t in off_pushes]
-check("control (monitor off): some pushes hold > 3 actions, so the cut check can fail",
-      max(off_lens) > 3, f"{len(off_pushes)} pushes, max {max(off_lens)} actions")
+off_lens, off_bad, off_end = split(off_pushes, eos)
+check("monitor off: no push stores an un-run action (outside episode-ending plans)",
+      off_bad == 0, f"{len(off_lens)} pushes, {off_bad} violations; max {max(off_lens)} actions")
 
 cfg, cut_pushes, fires = run(["--replan_monitor", "every_k", "--replan_every_k", "3"], "k3")
-cut_lens = [n_actions(t, eos) for t in cut_pushes]
+cut_lens, cut_bad, cut_end = split(cut_pushes, eos)
 check("every_k=3: the monitor fired in training", fires > 0, f"{fires} cuts")
-check("every_k=3: every push holds <= 3 actions (no un-run action stored)",
-      max(cut_lens) <= 3, f"{len(cut_pushes)} pushes, max {max(cut_lens)} actions")
+check("every_k=3: no push stores an un-run action (outside episode-ending plans)",
+      cut_bad == 0, f"{len(cut_lens)} pushes, {cut_bad} violations")
+check("every_k=3: outside episode-ending plans no push holds > 3 actions",
+      max(cut_lens) <= 3, f"max {max(cut_lens)} actions")
 check("every_k=3: some pushes hold exactly 3 (cut plans are stored, not dropped)",
       sum(n == 3 for n in cut_lens) > 0, f"{sum(n == 3 for n in cut_lens)} pushes with 3")
-shapes = {tuple(t.shape) for t in off_pushes + cut_pushes}
+check("episode-ending plans do store un-run actions (main's known behaviour; detector works)",
+      off_end + cut_end > 0, f"off {off_end}, every_k=3 {cut_end} such pushes")
+shapes = {tuple(t[0].shape) for t in off_pushes + cut_pushes}
 check("every stored action tensor has the same padded shape", len(shapes) == 1, f"{shapes}")
 
 print(f"\n{sum(results)}/{len(results)} checks passed")

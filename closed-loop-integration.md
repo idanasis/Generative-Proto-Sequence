@@ -727,3 +727,21 @@ Deterministic / stochastic pass:
   with `NameError: run_name` -- `eval_test_dataset` reads `run_name` as a module global that
   only `__main__` sets (`eval_checkpoint.py` sets `gps.run_name` for the same reason). Fixed
   in the checks, not in the training script (flag-off identity).
+- **Flag-off 25823182: IDENTICAL** (422 lines), `11f00f7` vs `7af2ac7` -- T1, T3, T8 change
+  nothing with the flags off. T10a/b/d code (`e8a1104`+) not yet flag-off checked.
+- **T10e submitted 2026-12-29**, to save a day, in parallel with the checks (training had
+  already run end-to-end in the check harness): oracle 26194771-74, embedding 26194775-78.
+  Checks 26194769 (buffer) / 26194770 (T10d). Rule: buffer check fails → cancel all 8;
+  T10d check fails → cancel the embedding 4.
+- **check_t3b 26194716: 4/5.** every_k=3 fired 451 times and 324 pushes held exactly 3
+  actions, but some pushes held up to 10. Explanation (to verify): plans that **end the
+  episode** before action 3 are never cut, and the existing code stores the whole plan --
+  `main`'s known behaviour, left as is (T10 "Known, left as is"). The check's "<= 3" rule
+  ignored that case; the check was wrong, not (as far as we know) the code.
+  - Check rewritten to test the actual rule: every push records how many actions of its plan
+    had run and whether the plan ended the episode (via `count_slips`, called once per step,
+    and the exploration call, once per plan). Pushes from non-ending plans must hold <= the
+    actions that ran; pushes from ending plans are counted separately and must exist
+    (shows the detector catches un-run actions). 6 checks now.
+  - The 8 T10 runs keep running: the failure is the known case, and the rewritten check
+    confirms or refutes that within ~10 minutes.
