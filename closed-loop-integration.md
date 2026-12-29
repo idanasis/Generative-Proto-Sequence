@@ -723,3 +723,7 @@ Deterministic / stochastic pass:
 - check_t3b second run crashed at the end of training: `runs/check_t3b_off` didn't exist
   (the `__main__` SummaryWriter creates `runs/<run>/`; the checks wrote to a temp dir). The
   monitor-off run had trained through. Both checks now open their writer at `runs/<run>`.
+- Checks' third run (25839116/17): both trained through, then crashed in the final test eval
+  with `NameError: run_name` -- `eval_test_dataset` reads `run_name` as a module global that
+  only `__main__` sets (`eval_checkpoint.py` sets `gps.run_name` for the same reason). Fixed
+  in the checks, not in the training script (flag-off identity).

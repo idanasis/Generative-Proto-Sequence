@@ -80,6 +80,7 @@ def run(extra: list[str], tag: str):
         cfg = tyro.cli(gps.Config, args=BASE + extra)
         gps.set_seed(seed=cfg.seed, deterministic_torch=cfg.torch_deterministic)
         writer = SummaryWriter(f"runs/check_t3b_{tag}")  # creates runs/<run>/, where train() saves models
+        gps.run_name = f"check_t3b_{tag}"  # eval_test_dataset reads this module global (set by __main__)
         gps.train(cfg, f"check_t3b_{tag}", writer, tempfile.mkdtemp())
         writer.close()
     finally:
