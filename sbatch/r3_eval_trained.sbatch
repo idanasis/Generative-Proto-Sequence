@@ -84,7 +84,14 @@ SHAPE=(
     --train_dataset_size 100 --train_eval_dataset_size 100
     --val_dataset_size 100 --test_dataset_size 1000
 )
-BASE=(--cuda --decoder_use_cuda_graph --random_action_prob "${NOISE}" "${SHAPE[@]}")
+# GPU flags only when a GPU was allocated: sbatch/r3_eval_trained_cpu.sbatch runs this same
+# script on the CPU partition, so evaluations don't take GPU slots from training.
+if [ -n "${CUDA_VISIBLE_DEVICES}" ] && command -v nvidia-smi >/dev/null 2>&1; then
+    DEVICE=(--cuda --decoder_use_cuda_graph)
+else
+    DEVICE=()
+fi
+BASE=("${DEVICE[@]}" --random_action_prob "${NOISE}" "${SHAPE[@]}")
 EMB=(--replan_monitor embedding_a --replan_warmup 0 --replan_debounce 1 --replan_margin 1)
 
 declare -A ARMS
@@ -107,7 +114,7 @@ if [ -n "${ONLY}" ]; then
     ORDER=("${KEEP[@]}")
 fi
 
-echo "=== R3: map=${MAP}  run=${RUN_NAME}  trained_with=${TRAINED}  noise=${NOISE}  arms=${ORDER[*]}  commit=$(git rev-parse --short HEAD) ==="
+echo "=== R3: map=${MAP}  run=${RUN_NAME}  trained_with=${TRAINED}  noise=${NOISE}  arms=${ORDER[*]}  device=${DEVICE[0]:-cpu}  commit=$(git rev-parse --short HEAD) ==="
 
 START=$(date +%s)
 
@@ -115,7 +122,7 @@ START=$(date +%s)
 if [[ " ${ORDER[*]} " == *" embA_refit "* ]] && [ ! -f "${RUN}/target_head_refit.pt" ]; then
     echo
     echo "=== REFIT online-style head (fit_target_head.py --z_source encoder) ==="
-    poetry run python -u fit_target_head.py "${SHAPE[@]}" --cuda \
+    poetry run python -u fit_target_head.py "${SHAPE[@]}" ${DEVICE[0]} \
         --z_source encoder --collect_random_action_prob "${NOISE}" \
         --out_path "${RUN}/target_head_refit.pt" \
         || { echo "ERROR: refit failed"; exit 1; }

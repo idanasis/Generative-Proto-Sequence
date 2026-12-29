@@ -784,3 +784,9 @@ Deterministic / stochastic pass:
   `PHASE1_TASKS.md`: one-paragraph summary above the status table, stale rows updated (T3,
   T7b, flag-off, T10), T10's original "Do." marked superseded, the oracle note lists its two
   approved exceptions. In this log, entries that were later resolved are marked as such.
+- **Partial results before the meeting (2026-12-30, 09:30).** Queue reordered so one map is
+  complete first: embedding `room_v1` (26194775/76) ahead of oracle `obstacles` (26194773/74),
+  via `scontrol update ... Nice=`. Expected by ~01:30: `room_v1` oracle ×2 + embedding ×2.
+- `r3_eval_trained.sbatch` drops `--cuda` when no GPU is allocated; new
+  `sbatch/r3_eval_trained_cpu.sbatch` runs it on the CPU partition (same args, same log name),
+  so T10f doesn't take GPU slots from training.
