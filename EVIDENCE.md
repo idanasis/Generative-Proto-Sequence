@@ -1928,6 +1928,9 @@ in this regime. Both alike → the effect comes from cutting plans, not detectin
 random-cut control would be needed).
 
 **Timing.** The GPU cap is currently 2 jobs per user (set by the cluster admin; it was 5 until
-2026-12-20), so the 8 runs (~7.5 h each) finish about 30 h after submission.
+2026-12-20). Runs take ~13 h each (T0: 6.8 h; replanning adds plans). Order: oracle
+`room_v1` (`avid-sun-157`, `spring-elevator-158`; done ~23:30 2026-12-29), then embedding
+`room_v1` (~12:30 2026-12-30), then oracle and embedding `obstacles_25p`. **At the
+2026-12-30 meeting only the oracle `room_v1` pair is expected to be finished.**
 
 *Results: pending.*

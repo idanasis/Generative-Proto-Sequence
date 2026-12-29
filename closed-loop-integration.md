@@ -786,7 +786,17 @@ Deterministic / stochastic pass:
   approved exceptions. In this log, entries that were later resolved are marked as such.
 - **Partial results before the meeting (2026-12-30, 09:30).** Queue reordered so one map is
   complete first: embedding `room_v1` (26194775/76) ahead of oracle `obstacles` (26194773/74),
-  via `scontrol update ... Nice=`. Expected by ~01:30: `room_v1` oracle ×2 + embedding ×2.
+  via `scontrol update ... Nice=` -- which had **no effect** (all priorities stayed 170), so
+  73/74 are **held** instead (`scontrol hold`). They must be released (`scontrol release
+  26194773 26194774`) once 75/76 have started.
 - `r3_eval_trained.sbatch` drops `--cuda` when no GPU is allocated; new
   `sbatch/r3_eval_trained_cpu.sbatch` runs it on the CPU partition (same args, same log name),
   so T10f doesn't take GPU slots from training.
+- **Run names:** oracle `room_v1` = `avid-sun-157` (26194771), `spring-elevator-158`
+  (26194772).
+- **Training is slower than T0:** ~50k steps in 40 min (~1,250 steps/min), so ~13 h per run
+  instead of T0's 6.8 h. Likely the extra plans from replanning (+16% generations for the
+  oracle in T9), possibly the node; not established. Revised: oracle `room_v1` ~23:30
+  2026-12-29; embedding `room_v1` ~12:30 2026-12-30 (after the meeting); the rest later.
+- An early T10f submission (26197423/24) was cancelled before running: training was at 50k
+  steps, so it would have tested an early best-on-validation checkpoint.
