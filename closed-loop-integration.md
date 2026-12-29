@@ -800,3 +800,18 @@ Deterministic / stochastic pass:
   2026-12-29; embedding `room_v1` ~12:30 2026-12-30 (after the meeting); the rest later.
 - An early T10f submission (26197423/24) was cancelled before running: training was at 50k
   steps, so it would have tested an early best-on-validation checkpoint.
+- **Flag-off 26195703: IDENTICAL** (421 lines), `~/gps-ref` (`11f00f7`) vs the T10 code: the
+  training hook, buffer fix and online head change nothing with the flags off. All flag-off
+  checks done.
+- **Speed correction:** the ~13 h estimate came from the first 40 min only. At 5 h 23 min the
+  oracle runs were at 740k / 777k steps (~2,440 steps/min since), so they finish ~17:30-18:00
+  2026-12-29 (~7.5 h, like T0). Embedding `room_v1` then ~01:30-02:00 2026-12-30, before the
+  meeting. A CPU watcher job (26197791) releases the held 73/74 once 75/76 run.
+- **Oracle `room_v1` training done** (26194771 7.02 h, 26194772 6.92 h; 0 tracebacks; best val
+  755k / 420k). Own test (oracle on): ASR 0.730 / 0.666, SGF 12.40 / 12.86, PER .373 / .364,
+  plan length 3.36 / 3.30, FA 0. → `EVIDENCE.md` §12.4.
+- **T10f bug (mine):** the dependent eval jobs read the run name with `grep -m1 -o`, but the
+  log line holds the path twice, so the name came out doubled and r3 found no run folder
+  (26214199/200 exited at once). Fixed with `| head -1`; the 6 pending jobs resubmitted as
+  26221959-63, 65 (deps 73-78). The two oracle `room_v1` evals submitted directly (their
+  training had ended, and Slurm rejects dependencies on purged jobs): 26222055/57.

@@ -1605,7 +1605,7 @@ noise 0.25 unless stated. Open-loop test ASR: **0.576 / 0.632** (`room_v1`), **0
 | T7b | does any cheap signal detect a real slip? | **no embedding signal does**: AUC **0.48–0.58**, even exact coordinates. Only the grid-specific "revisited a cell" signal is above chance (0.64–0.68) | §12.2b |
 | T8 | does the monitor fire with the plan doc's guards (warm-up 2, debounce 2)? | barely (0.21/episode vs ~9 slips): ~3.3-action plans leave no window. Warm-up 0 / debounce 1 is the only usable setting | `PHASE1_TASKS.md` T8 |
 | T9 | does replanning at **test time** help a policy trained open loop? | **no**. Monitor: ASR Δ **+0.004** (noise), false alarms at chance. Replan after every action: ASR **−0.05** on all 4. **Perfect slip detector (oracle, diagnostic): +0.008** — so no detector can help at test time here. Plan length unchanged | §12.3 |
-| T10 | does **training** with replanning change the policy? | **running** (8 runs, results ~2026-12-30/31) | §12.4 |
+| T10 | does **training** with replanning change the policy? | **partial** — oracle `room_v1` (2 seeds): ASR **0.698 vs 0.607** (same oracle at test only), PER up, SGF down — suggestive, at the noise floor. **Plan length unchanged** (prediction not supported so far). Embedding and `obstacles_25p` pending | §12.4 |
 
 **The thesis-level reading so far.** On these maps and plan lengths, replanning added at test
 time cannot pay: plans are ~3 actions, so a cut saves at most 1–2 stale actions, and the
@@ -1617,8 +1617,8 @@ the T10 prediction recorded before any T9/T10 number (`PHASE1_TASKS.md` T10). T1
 with a perfect detector (upper bound) and with Option A.
 
 **Engineering state.** Every new behaviour is behind a default-off flag. Flag-off runs are
-**bit-identical** to `main` through T8 (two checks, 421/422 lines); the T10 code's own
-flag-off check is still to run. Check scripts in `checks/` all pass (T1 15/15, T3 19/19,
+**bit-identical** to `main` for all Phase 1 code, T10 included (three checks: 421, 422 and
+421 compared lines). Check scripts in `checks/` all pass (T1 15/15, T3 19/19,
 T4 9/9, T5 9/9, T6 12/12, T10a/b buffer 7/7, T10d online head 7/7).
 
 **Open questions / caveats**
@@ -1928,9 +1928,34 @@ in this regime. Both alike → the effect comes from cutting plans, not detectin
 random-cut control would be needed).
 
 **Timing.** The GPU cap is currently 2 jobs per user (set by the cluster admin; it was 5 until
-2026-12-20). Runs take ~13 h each (T0: 6.8 h; replanning adds plans). Order: oracle
-`room_v1` (`avid-sun-157`, `spring-elevator-158`; done ~23:30 2026-12-29), then embedding
-`room_v1` (~12:30 2026-12-30), then oracle and embedding `obstacles_25p`. **At the
-2026-12-30 meeting only the oracle `room_v1` pair is expected to be finished.**
+2026-12-20). Runs take ~7.5 h each (like T0). Order: oracle `room_v1`
+(`avid-sun-157`, `spring-elevator-158`; done ~18:00 2026-12-29), then embedding `room_v1`
+(~02:00 2026-12-30), then oracle and embedding `obstacles_25p`. **At the 2026-12-30 meeting
+the full `room_v1` comparison (oracle and embedding, both seeds) is expected; `obstacles_25p`
+will still be running.**
 
-*Results: pending.*
+**Results so far (2026-12-29 evening): oracle, `room_v1`, both seeds.**
+`avid-sun-157` (26194771, 7.02 h, best val step 755k) and `spring-elevator-158` (26194772,
+6.92 h, best val step 420k); 0 tracebacks; neither cut short. "Own test" = the run's final
+test, 1,000 pairs, noise 0.25, oracle on (stochastic pass).
+
+| `room_v1`, seeds #1 / #2 | ASR | SGF | PER | plan length | replans / FA per finished ep |
+|---|---|---|---|---|---|
+| T0 policy, open loop (§12.3) | 0.576 / 0.632 | 11.93 / 11.33 | .316 / .349 | 3.29 / 3.33 | — |
+| T0 policy + oracle at test only (T9, §12.3) | 0.577 / 0.636 | 13.74 / 13.35 | .321 / .342 | 3.31 / 3.33 | 4.47 / 0 · 4.39 / 0 |
+| **trained with oracle, oracle at test (T10)** | **0.730 / 0.666** | **12.40 / 12.86** | **.373 / .364** | 3.36 / 3.30 | 4.24 / 0 · 4.18 / 0 |
+
+- **ASR rises when the oracle is available in training:** mean 0.698 vs 0.607 with the same
+  oracle at test time only (+0.09); both T10 seeds are above both T0 seeds. But it is 2 seeds
+  per side and +0.09 is at this project's between-seed noise floor at 100 training pairs
+  (0.094) — **suggestive, not established**. `obstacles_25p` and the monitor-off test decide.
+- **PER rises (+0.04 mean) and SGF falls (−0.9 vs T9's oracle arm):** more direct paths with
+  fewer plan generations, on the axes T0 found 10–100× more stable than ASR across seeds.
+- **Plan length does not rise** (3.36 / 3.30 vs 3.29 / 3.33). **The T10 prediction is not
+  supported so far**: the policy uses replanning without choosing longer plans.
+- Wiring as expected: 0 false alarms, ~4.2 oracle replans per finished episode; slips per
+  episode 7.8 / 8.4 (T0: 9.4 / 8.6), fewer because episodes are shorter.
+- **Still missing for this pair: the monitor-off test** (T10f, jobs 26222055/57) — is the
+  trained *policy* better on its own, or only with the oracle available?
+
+*Pending: embedding `room_v1` (~02:00 2026-12-30), then both `obstacles_25p` pairs.*
