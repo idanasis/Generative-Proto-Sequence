@@ -1577,9 +1577,59 @@ where you found it.
 
 Task list: [`PHASE1_TASKS.md`](PHASE1_TASKS.md). Implementation log, including every
 decision: [`closed-loop-integration.md`](closed-loop-integration.md). §12.1 (T0 open-loop
-baselines under noise) is owned by the T0 session.
+baselines under noise) is owned by the T0 session and lives on `main`; this branch's §12.3
+open-loop row reproduces its test numbers.
 
-### 12.2 Target head (T6) and BFS check (T7) — development checkpoints
+### 12.0 Where Phase 1 stands (2026-12-29) — read this first
+
+**What Phase 1 tests.** The plan doc's §4.4, Option A: after each executed action, compare
+the actor's embedding of the current state, φ(sₜ) (`Actor.embed`), with a predicted
+embedding of where the current plan should end, ĝ (a small head on the frozen decoder), and
+replan when the distance has grown past a margin (dₜ > d₀ + m, with warm-up and debounce
+guards).
+
+**Setting for every number below** (unless stated): the T0 checkpoints, trained open loop
+under action noise 0.25 (random action with prob. 0.25; ≈ 18% of steps actually slip),
+actor lr 1e-4, frozen pretrained 1/2/8 decoder, levels 1–14, 100 training pairs, 2 maps ×
+2 seeds: `room_v1` = `astral-salad-154`, `still-glitter-156`; `obstacles_25p` =
+`divine-leaf-153`, `genial-armadillo-155`. Evaluations on the full 1,000-pair test set at
+noise 0.25 unless stated. Open-loop test ASR: **0.576 / 0.632** (`room_v1`), **0.555 /
+0.600** (`obstacles_25p`); plans average only **3.15–3.33 actions**.
+
+**Findings, in the order they were established**
+
+| step | question | answer | where |
+|---|---|---|---|
+| T6 | can a head on the decoder predict where a plan ends (in φ)? | yes, better than "nothing moves": held-out MSE **0.60–0.68×** the ĝ = φ(s₀) baseline | §12.2 |
+| T7 | does distance in φ count grid steps? | **no**: Spearman ρ (pairs ≤ 5 steps) **0.15–0.20** vs a 0.7 gate. Best untrained alternative readout 0.69–0.72, probably grid-specific | §12.2 |
+| T7b | does any cheap signal detect a real slip? | **no embedding signal does**: AUC **0.48–0.58**, even exact coordinates. Only the grid-specific "revisited a cell" signal is above chance (0.64–0.68) | §12.2b |
+| T8 | does the monitor fire with the plan doc's guards (warm-up 2, debounce 2)? | barely (0.21/episode vs ~9 slips): ~3.3-action plans leave no window. Warm-up 0 / debounce 1 is the only usable setting | `PHASE1_TASKS.md` T8 |
+| T9 | does replanning at **test time** help a policy trained open loop? | **no**. Monitor: ASR Δ **+0.004** (noise), false alarms at chance. Replan after every action: ASR **−0.05** on all 4. **Perfect slip detector (oracle, diagnostic): +0.008** — so no detector can help at test time here. Plan length unchanged | §12.3 |
+| T10 | does **training** with replanning change the policy? | **running** (8 runs, results ~2026-12-30/31) | §12.4 |
+
+**The thesis-level reading so far.** On these maps and plan lengths, replanning added at test
+time cannot pay: plans are ~3 actions, so a cut saves at most 1–2 stale actions, and the
+existing cycle stop already reacts to the worst cases. Separately, Option A's signal does not
+detect slips: the bottleneck is the predicted target ĝ and the end-state rule, not the
+embedding (even exact coordinates fail with this rule). What remains open is whether an
+agent *trained* with replanning available learns a different policy — e.g. **longer plans**,
+the T10 prediction recorded before any T9/T10 number (`PHASE1_TASKS.md` T10). T10 tests it
+with a perfect detector (upper bound) and with Option A.
+
+**Engineering state.** Every new behaviour is behind a default-off flag. Flag-off runs are
+**bit-identical** to `main` through T8 (two checks, 421/422 lines); the T10 code's own
+flag-off check is still to run. Check scripts in `checks/` all pass (T1 15/15, T3 19/19,
+T4 9/9, T5 9/9, T6 12/12, T10a/b buffer 7/7, T10d online head 7/7).
+
+**Open questions / caveats**
+- T9's oracle and T10's oracle runs are deliberate, approved diagnostic uses; the oracle is
+  never a baseline.
+- No noisy test number in this repo repeats exactly (eval envs reset unseeded); "reproduces"
+  means within noise. ASR SE ≈ 0.016 per arm at 1,000 pairs.
+- `room_v1`/`obstacles_25p` at levels 1–14 give ~3-action plans; whether longer-plan regimes
+  (levels 20–30, the paper's range) change T9's answer is untested.
+
+### 12.2 Target head (T6) and BFS check (T7) — development and T0 checkpoints
 
 **Setting.** Development checkpoints only, **not** T0's: frozen pretrained 1/2/8 decoder,
 `actor_lr` **1e-4**, levels 1–14, 100 pairs, no noise, seed 123 —
@@ -1736,9 +1786,13 @@ checkpoint, ~8–12k monitor steps each, 28–32% of them post-slip.
 - **The critic doesn't register slips** (`surprise` 0.49–0.53).
 - **Best signal: `revisits`** (0.64–0.68). It's grid-specific and weak, but the only one
   clearly above chance.
-- Next diagnostic (no training): oracle targets. ĝ = e(true intended end state) separates
-  head error from rule weakness. A per-step check ‖e(sₜ) − e(ŝₜ)‖ against the intended
-  state at step t is Option B's per-step check with a perfect predictor.
+- **Oracle-target diagnostic (built; smoke run only, job 25819181, a few pairs — indicative,
+  not a result).** With ĝ replaced by the embedding of the plan's *true* intended end state
+  (`<emb>@end*`), AUC rose to **0.73–0.88**, against 0.43–0.64 with the head's ĝ. So the
+  **target head is a large part of the problem**, and even a perfect target leaves the
+  end-state rule short of perfect. (`<emb>@step*` scores 1.0 by construction — a sanity row,
+  not evidence.) The full 6-checkpoint run was not done; T9's oracle arm (§12.3) answered the
+  more decisive question instead.
 
 ### 12.3 T9 — eval-time closed loop on the T0 checkpoints (2026-12-23)
 
@@ -1839,3 +1893,41 @@ detector.
 - What's left for closed loop to change is the **policy**: an actor trained with replanning
   available may choose differently, e.g. longer plans (the T10 prediction). That's a
   training-time question, not an eval-time one.
+
+### 12.4 T10 — training with the monitor on (running, 2026-12-29)
+
+**Question.** T9 showed no detector helps a policy *trained* open loop. Does a policy trained
+**with** replanning available behave differently — in particular, does it choose **longer
+plans** (prediction recorded 2026-12-23, `PHASE1_TASKS.md` T10)?
+
+**Runs** (`sbatch/r2_train_monitor.sbatch`): T0's exact training config (noise 0.25, lr 1e-4,
+frozen 1/2/8 decoder, levels 1–14, 100 pairs, 1M steps) plus one change, the monitor, with
+guards warm-up 0 / debounce 1. 2 monitors × 2 maps × 2 seeds:
+- **oracle** (`oracle_slip`, diagnostic upper bound): replans right after every real slip.
+  Jobs 26194771–74.
+- **embedding_a** (Option A, the real method): target head trained **online** alongside the
+  actor (the actor's φ changes during training, so a head fitted once would go stale); margin
+  = 1 × m1 (one step's distance in φ, re-estimated from replay batches). Jobs 26194775–78.
+
+**What had to change in training (all verified):** the monitor now also cuts plans in
+training rollouts (T10a), and a cut plan is stored in the replay buffer as only the actions
+that actually ran, with their own latent (T10b) — otherwise the critic would learn values for
+actions never executed. Checks: buffer 7/7 (0 of 1,955 entries store an un-run action outside
+episode-ending plans), online head 7/7 (loss 0.0023 → 0.0005, never fires before it is
+trained).
+
+**Evaluation plan (T10f, `sbatch/r3_eval_trained.sbatch`).** Each run's own final test is
+"trained with, tested with". T10f adds, per checkpoint, the monitor-**off** test (did the
+*policy* change, vs T0's open loop?) and, for embedding runs, a head refitted on the best
+actor plus an oracle diagnostic. Read per map, two seeds as a pair: plan length first (seed
+spread 0.013–0.026), then SGF/PER, then ASR.
+
+**How to read the pair of monitors.** Oracle helps, embedding doesn't → slip detection is the
+bottleneck (work on the signal / Option B). Neither helps → closed-loop replanning doesn't pay
+in this regime. Both alike → the effect comes from cutting plans, not detecting slips (a
+random-cut control would be needed).
+
+**Timing.** The GPU cap is currently 2 jobs per user (set by the cluster admin; it was 5 until
+2026-12-20), so the 8 runs (~7.5 h each) finish about 30 h after submission.
+
+*Results: pending.*

@@ -20,6 +20,12 @@ Data: fit on rollouts from the **train** pairs, report on rollouts from the **va
 (``--collect_random_action_prob 0``): the head must learn where a plan *should* end, and
 with noise the executed end is not that. Only plans whose every action was executed are
 used; a plan cut by reaching the goal (or the step limit) has no "intended end" observed.
+
+``--z_source encoder`` (T10f) fits the head the way T10d's online head works, for checkpoints
+trained with ``embedding_a``: z = the VAE encoder's mean of the plan (not the actor's z),
+mode ``hidden+start`` only, and m1 = mean one-step distance in phi over the collected steps
+(the online head's margin unit). Saved with meta ``online_style=True`` and ``m1``; evaluate it
+with ``eval_checkpoint.py --online_head_path``. Default output <run_dir>/target_head_refit.pt.
 """
 
 from __future__ import annotations
@@ -56,7 +62,11 @@ class FitConfig(Config):
     fit_steps: int = 3000
     fit_lr: float = 1e-2
     out_path: str = ""
-    """where to save the head; default <run_dir>/target_head.pt"""
+    """where to save the head; default <run_dir>/target_head.pt (target_head_refit.pt for
+       --z_source encoder)"""
+    z_source: str = "actor"
+    """actor: z = the actor's latent (T6/T9). encoder: z = VAE encoder mean of the plan, as
+       the T10d online head uses -- for checkpoints trained with embedding_a (T10f)"""
 
 
 def to_obs(env: SimpleGridEnv) -> np.ndarray:
@@ -94,6 +104,7 @@ def collect(cfg: FitConfig, pairs, actor: Actor, decoder, device) -> dict:
     """Open-loop rollouts. Returns tensors for complete plans plus counts."""
     env = make_grid_env(cfg, random_action_prob=cfg.collect_random_action_prob)
     obs0_l, obs_end_l, z_l, plans = [], [], [], []
+    step_pre, step_post = [], []  # consecutive single-step observations (for m1, T10f)
     n_plans = n_cut = n_empty = 0
     for p_i, pair in enumerate(pairs):
         for r in range(cfg.rollouts_per_pair):
@@ -113,7 +124,11 @@ def collect(cfg: FitConfig, pairs, actor: Actor, decoder, device) -> dict:
                 n_empty += int(invalid)
                 executed = 0
                 for a in actions:
+                    pre = to_obs(env)
                     _, _, done, _, _ = env.step(a)
+                    if not done:
+                        step_pre.append(pre)
+                        step_post.append(to_obs(env))
                     steps += 1
                     executed += 1
                     if done or steps >= cfg.max_episode_steps:
@@ -130,6 +145,7 @@ def collect(cfg: FitConfig, pairs, actor: Actor, decoder, device) -> dict:
         "obs_end": torch.tensor(np.stack(obs_end_l), dtype=torch.float32, device=device),
         "z": torch.stack(z_l),
         "plans": plans,
+        "step_pre": step_pre, "step_post": step_post,
         "counts": {"plans": n_plans, "complete": len(plans), "cut": n_cut,
                    "invalid_all_eos": n_empty},
     }
@@ -231,11 +247,27 @@ def main() -> None:
     print(f"plan length (complete, fit): mean {np.mean(lengths):.2f}, "
           f"min {min(lengths)}, max {max(lengths)}")
 
+    online_style = cfg.z_source == "encoder"
+    if online_style:  # T10f: z as the T10d online head computes it
+        from generative.replanning.online_head import OnlineTargetHead
+        enc = OnlineTargetHead(actor, decoder.model, cfg.n_actions_in_seq, cfg.end_of_sequence_token, device)
+        for raw in (fit_raw, held_raw):
+            raw["z"] = enc.encode_z(raw["plans"])
+    elif cfg.z_source != "actor":
+        raise SystemExit(f"--z_source must be actor or encoder, got {cfg.z_source!r}")
+
     fit, held = features(fit_raw, actor, gpt), features(held_raw, actor, gpt)
+
+    m1 = None
+    if online_style:
+        pre = torch.tensor(np.stack(fit_raw["step_pre"]), dtype=torch.float32, device=device)
+        post = torch.tensor(np.stack(fit_raw["step_post"]), dtype=torch.float32, device=device)
+        m1 = float((actor.embed(post) - actor.embed(pre)).norm(dim=-1).mean())
+        print(f"m1 (mean one-step phi distance, {len(pre)} steps): {m1:.4f}")
 
     report = {"baseline g=phi(s0)": errors(held["e0"], held["e_end"])}
     heads = {}
-    for mode in MODES:
+    for mode in (("hidden+start",) if online_style else MODES):
         head = train_head(fit["h"], fit["e0"], fit["e_end"], mode, cfg, device)
         with torch.no_grad():
             report[f"head {mode} (fit)"] = errors(head(fit["h"], fit["e0"]), fit["e_end"])
@@ -246,13 +278,15 @@ def main() -> None:
     for name, m in report.items():
         print(f"{name:<34}{m['mse']:>10.4f}{m['median_l2']:>12.4f}{m['mean_l2']:>10.4f}")
 
-    best = min(MODES, key=lambda m: report[f"head {m} (held-out)"]["mse"])
+    best = min(heads, key=lambda m: report[f"head {m} (held-out)"]["mse"])
     base = report["baseline g=phi(s0)"]["mse"]
     best_mse = report[f"head {best} (held-out)"]["mse"]
     print(f"\nbest head: {best}  held-out mse {best_mse:.4f} = {best_mse / base:.2f} x baseline")
 
-    out = Path(cfg.out_path) if cfg.out_path else run_dir / "target_head.pt"
+    default_name = "target_head_refit.pt" if online_style else "target_head.pt"
+    out = Path(cfg.out_path) if cfg.out_path else run_dir / default_name
     save_target_head(heads[best], str(out), meta={
+        "online_style": online_style, "m1": m1, "z_source": cfg.z_source,
         "run_dir": str(run_dir), "decoder": decoder_src, "obstacle_map": cfg.obstacle_map,
         "sample_plans": cfg.sample_plans, "rollouts_per_pair": cfg.rollouts_per_pair,
         "collect_random_action_prob": cfg.collect_random_action_prob,

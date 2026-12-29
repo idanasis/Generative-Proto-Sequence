@@ -3,6 +3,10 @@
 Every change and decision made while implementing Phase 1 ([`PHASE1_TASKS.md`](PHASE1_TASKS.md)),
 newest at the bottom. One line or a few per entry: what, where, why.
 
+This is the chronological record, including dead ends and fixes. **For the current state read
+`PHASE1_TASKS.md` (Status) and `EVIDENCE.md` §12.0 first.** Entries written before a result
+came in say so; the result is added further down, not edited in place.
+
 ## Setup
 
 - **Branch.** All Phase 1 work is on `docs/phase1-tasks`. Nothing is merged into `main`.
@@ -323,7 +327,8 @@ newest at the bottom. One line or a few per entry: what, where, why.
     ρ = 1.0 for a monotone pair and −1.0 for a reversed one.
   - Output in `<run_dir>/bfs_check/`: `pairs.csv`, `steps_vs_l2.png` (one series:
     jittered pairs plus a median line), and `summary.txt` with the recommendation line.
-  - *Result:* pending.
+  - (These last bullets are the script's original spec. *Result:* see "Real run, jobs
+    25677196 / 25677197" above: the gate fails.)
 
 ## Route 1: slip-detection check
 
@@ -506,12 +511,14 @@ T7's ρ is only a proxy for that.
   lines, `test_metrics` → tensorboard + wandb summary).
 - ⚠ Until part B: `replan_monitor` affects **evaluation only**. In a training run it would
   also change the val evals (and so checkpoint selection) while the training loop ignores
-  it. Don't train with it on before part B.
+  it. Don't train with it on before part B. *(Resolved by T10a: the training loop now uses
+  it too.)*
 - Check: `checks/check_t3_monitor.py`, pure Python. **19/19 PASS locally**: every_k, never
   after the last action, warmup / margin / debounce, the signal updating during warm-up,
   revisits, the per-plan reset, a registered signal, and bad configs rejected.
 - To do: an end-to-end eval (every_k=1 → decoder generations ≈ episode length and replans >
-  0; oracle_slip → false alarms = 0) and a flag-off run.
+  0; oracle_slip → false alarms = 0) and a flag-off run. *(Both done: "T3 end-to-end" below,
+  and flag-off 25823182 IDENTICAL.)*
 - **Decision (user): the oracle is a diagnostic only.** It stays out of T8 and T9: no oracle
   baseline, and no "headroom from the oracle" in any result table. (The user considers the
   plan doc §4.6 "oracle that replans exactly when a slip happens" baseline should have been
@@ -690,7 +697,8 @@ Deterministic / stochastic pass:
   - Not changed: episode-ends-mid-plan still stores the whole plan (`main`'s behaviour).
 - `train()` raises `NotImplementedError` for `embedding_a` until the online head (T10d).
 - Check: `checks/check_t3b_buffer.py` (two 800-step runs, no updates; every_k=3 → no push
-  > 3 actions; control off → some push > 3).
+  > 3 actions; control off → some push > 3). *(First version; its step counts and its rule
+  were both fixed later, see below. Final version: 7 checks, passed.)*
 - T10a/b committed by the user as `e8a1104`; buffer check submitted (25838763).
 - **T10c: `sbatch/r2_train_monitor.sbatch <map> <oracle|embedding>`** = T0's exact command
   (`r0_openloop_noise.sbatch`) + monitor flags; `embedding` exits with an error until T10d.
@@ -742,6 +750,37 @@ Deterministic / stochastic pass:
     had run and whether the plan ended the episode (via `count_slips`, called once per step,
     and the exploration call, once per plan). Pushes from non-ending plans must hold <= the
     actions that ran; pushes from ending plans are counted separately and must exist
-    (shows the detector catches un-run actions). 6 checks now.
+    (shows the detector catches un-run actions). 7 checks now.
   - The 8 T10 runs keep running: the failure is the known case, and the rewritten check
     confirms or refutes that within ~10 minutes.
+- **T10d check 26194770: 7/7.** 1,201 head updates, loss 0.0023 → 0.0005, m1 = 0.084,
+  0 fires before the head was ready, 826 after (margin 0). The embedding runs stay.
+- Buffer check rerun moved to the CPU partition (26195131): the GPU slots were held by the
+  training runs, and the check doesn't need a GPU.
+- **GPU cap = 2 per user**, from the `gpu-part` partition QOS (`MaxTRESPU gres/gpu=2`), not
+  3 (earlier note) or 5 (CLAUDE.md). 8 runs × ~7.5 h at 2 → ~30 h.
+- **Buffer check 26195131: 7/7.** Explanation confirmed: outside episode-ending plans, 0 of
+  1,955 pushes store an un-run action and none holds > 3; 316 cut plans stored with exactly
+  3 actions (437 cuts). The over-long pushes are all from plans that ended the episode (21
+  per run, monitor off and on alike) -- `main`'s known behaviour. All T10 runs stay.
+- **T10f: `sbatch/r3_eval_trained.sbatch <map> <run> <oracle|embedding> [arms]`.** Arms:
+  open_loop (policy effect vs T0), oracle_w0_d1, and for embedding runs embA_refit +
+  embA_final. Guards/margin as in training (w0/d1, 1·m1).
+  - `fit_target_head.py --z_source encoder`: z = VAE encoder mean (as T10d), `hidden+start`
+    only, m1 = mean one-step ‖Δφ‖ over the collected steps (`collect` now also records
+    consecutive step observations; bfs_check/slip_check ignore the extra keys). Saves
+    `target_head_refit.pt` with meta `online_style`, `m1`. Default (`actor`) unchanged.
+  - `eval_checkpoint.py --online_head_path`: loads an online-style head into
+    `monitor.ONLINE`, so embedding_a uses the training signal (encoder z, d/m1).
+  - Refit collects at noise 0.25 (matches what the online head learned from), unlike T6's
+    noise-free default.
+- **T10f trimmed (user).** Two arms repeated what the training run's own final test already
+  measures: `oracle_w0_d1` on oracle runs, and `embA_final` on embedding runs (best actor +
+  final online head). Defaults now: oracle runs → `open_loop`; embedding runs → `open_loop`,
+  `embA_refit`, `oracle_w0_d1`. The two dropped arms stay available through the 4th argument.
+- **Docs cleaned for outside readers (2026-12-29).** `EVIDENCE.md` §12.0 (one-page state of
+  Phase 1, with a findings table) and §12.4 (T10 design and status) added; the stale §12.2b
+  "next diagnostic" note replaced with what the oracle-target smoke run showed.
+  `PHASE1_TASKS.md`: one-paragraph summary above the status table, stale rows updated (T3,
+  T7b, flag-off, T10), T10's original "Do." marked superseded, the oracle note lists its two
+  approved exceptions. In this log, entries that were later resolved are marked as such.

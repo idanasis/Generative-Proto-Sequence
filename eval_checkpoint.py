@@ -57,6 +57,12 @@ class EvalConfig(Config):
     run_dir: str = ""
     """directory holding the saved 'actor', 'critic' and (E2E) 'decoder' state dicts --
        i.e. runs/<run_name> from the training job"""
+    online_head_path: str = ""
+    """T10f: an online-style target head (T10d's target_head_online.pt, or
+       fit_target_head.py --z_source encoder -> target_head_refit.pt). With
+       --replan_monitor embedding_a and no --target_head_path, the monitor uses it exactly as
+       training did: z from the VAE encoder, signal in units of the head's saved m1, so
+       --replan_margin is in steps"""
 
 
 def main() -> None:
@@ -133,6 +139,21 @@ def main() -> None:
         print(f"loaded frozen pretrained decoder from {cfg.decoder_model_path}")
 
     decoder.model.to(device).eval()
+
+    if cfg.online_head_path:  # Phase 1, T10f
+        from generative.replanning import monitor as monitor_module
+        from generative.replanning.online_head import OnlineTargetHead
+        from generative.replanning.target_head import load_target_head
+        if cfg.target_head_path:
+            raise SystemExit("pass --online_head_path or --target_head_path, not both")
+        head, meta = load_target_head(cfg.online_head_path, map_location=device)
+        if not meta.get("m1"):
+            raise SystemExit(f"{cfg.online_head_path} has no m1 in its meta: not an online-style head")
+        online = OnlineTargetHead(None, decoder.model, cfg.n_actions_in_seq, cfg.end_of_sequence_token,
+                                  device, warmup_updates=0)
+        online.head, online.m1, online.n_updates = head.to(device), float(meta["m1"]), 1
+        monitor_module.ONLINE["head"] = online
+        print(f"online-style target head: {cfg.online_head_path}  (m1={online.m1:.4f})")
 
     writer = SummaryWriter(f"runs/{run_name}-recovered-eval")
 
