@@ -47,12 +47,15 @@ Updated as tasks move. The working order is in the Developer notes at the end. W
 added and decided along the way is logged in
 [`closed-loop-integration.md`](closed-loop-integration.md).
 
-**In one paragraph (2026-12-29).** T0–T9 are done. Option A's target head works (T6), but
+**In one paragraph (updated 2027-01-02).** T0–T10 are done. Option A's target head works (T6), but
 distance in the actor's embedding doesn't count grid steps (T7) and no embedding signal
 detects slips (T7b). At test time, replanning doesn't help a policy trained open loop — not
 with the monitor, not every step, and not even with a perfect slip detector (T9). T10 —
-training *with* replanning, with the oracle and with Option A — is running (8 jobs, results
-~2026-12-30/31); its evaluation (T10f) is written. Full summary with numbers:
+training *with* replanning — gives a better policy with a perfect slip detector (oracle:
+ASR +0.09 / +0.10 on both maps, all 4 seeds, even with the monitor off at test, fewer plan
+generations) and nothing with Option A's signal. Plan length barely moves (prediction not
+supported). Open confound: Option A also cuts ~3× less often, so a random-cut control at the
+oracle's rate is the next experiment. Full summary with numbers:
 `EVIDENCE.md` §12.0.
 
 | task | status | where it stands |
@@ -71,8 +74,8 @@ training *with* replanning, with the oracle and with Option A — is running (8 
 | T3 Monitor scaffold | **done** | Part A (eval loop): `monitor.py` with pluggable signals (`every_k`, `oracle_slip`, `revisits`; T8 registers learned ones), guards, replan/false-alarm counts; logic check 19/19; end-to-end oracle false alarms = 0. Part B (training loop + both buffer fixes) = T10a/T10b, buffer check 7/7 |
 | T8 `embedding_a` monitor | **runs; done-when half met** (100-pair check): with the plan's guards (warm-up 2, debounce 2) it barely fires (0.21/ep under noise vs ~9 slips), because ~3.3-action plans leave no window. T9's warm-up 0 / debounce 1 cell is the real test | Option A signal in T3's scaffold: d = ‖φ(s) − ĝ‖, ĝ from the T6 head; `--replan_monitor embedding_a --target_head_path ... --replan_margin m1` |
 | T9 Eval-time closed loop | **done: no gain** (25823178–81 + 25832652–55, 4 ckpts × 10 arms, 1,000 pairs) | Open loop reproduces T0. **embedding_a: ASR Δ +0.004 mean over 32 cells (noise), SGF +≈1 per replan, PER flat, false-alarm share ≥ chance** → no slip detection. **every_k1 lowers ASR on all 4 (−0.05 mean)**, SGF ×2.6. Plan length unchanged (as predicted). `EVIDENCE.md` §12.3. **Oracle arm (perfect slip detector, diagnostic): ASR +0.008 mean, FA 0, SGF +1.8 → no detector can help at eval time on these checkpoints** (25838063–66) |
-| T10 Train with monitor | **running; first results**: oracle `room_v1` done: the trained policy is better **with the monitor off** (ASR 0.726 / 0.662 vs T0 0.576 / 0.632, SGF lower), plan length unchanged; §12.4. Rest: 8 jobs submitted 2026-12-29 — oracle 26194771–74, embedding_a 26194775–78 (`room_v1` ×2, `obstacles_25p` ×2 each). ~7.5 h per run, 2 at a time: oracle `room_v1` (`avid-sun-157`, `spring-elevator-158`) ~18:00 12-29, embedding `room_v1` ~02:00 12-30, `obstacles_25p` after. 73/74 held until 75/76 start (watcher job 26197791 releases them) | Decision (2026-12-23, after T9's oracle arm): train with the **oracle** (upper bound, diagnostic) and with **embedding_a** (the real signal). T10a/b (training hook, buffer fix) and T10d (online target head) written and checked (7/7, 7/7). T10c = `sbatch/r2_train_monitor.sbatch`. T10f (evaluation) = `sbatch/r3_eval_trained.sbatch`, written. Flag-off of the T10 code: IDENTICAL (26195703). → `EVIDENCE.md` §12.4 |
-| T11 Write-up | not started | After T10f |
+| T10 Train with monitor | **done** (8 runs + 8 T10f evals, finished by 2026-12-31): **oracle-trained policy better, embedding-trained not.** Monitor off at test: oracle-trained ASR 0.726 / 0.662 vs T0 0.576 / 0.632 (`room_v1`), 0.702 / 0.653 vs 0.555 / 0.600 (`obstacles_25p`), SGF lower on all 4; embedding-trained 0.669 / 0.576 and 0.500 / 0.543 (no gain). Replanning at test: ±0.03 on every trained policy. Option A false alarms 72–77% (chance). Plan length +0.02 / +0.11 (oracle): prediction not supported. Confound: Option A cuts ~3× less often → random-cut control proposed | Runs: oracle 26194771–74, embedding_a 26194775–78; T10f 26222055/57, 26221959–63, 65. Oracle runs ~6.9 h, embedding ~16.5 h (online-head Python loops; vectorising is pending, speed only). T10a/b + T10d checks 7/7, 7/7; flag-off IDENTICAL (26195703). → `EVIDENCE.md` §12.4 |
+| T11 Write-up | not started; unblocked | T10f done. Decide first whether the random-cut control (`EVIDENCE.md` §12.4) goes in before the write-up |
 
 ---
 
@@ -518,6 +521,11 @@ replanning). Neither is a baseline.
 - **Temporal-distance term** (doc 4.3) — only if T7's correlation is low.
 - **Goal term** L_goal (doc 4.1) — optional; needs a "goal-state" observation (agent placed
   on the goal cell) embedded with `Actor.embed`, and a small λ.
+- **Random-cut control for T10** (proposed 2027-01-02). T10's oracle-trained policy beats
+  T0; Option A's doesn't, but Option A also cuts ~3× less often. Train with cuts after each
+  action with probability ≈ 0.18 (the slip rate, no information; new `random_p` signal in
+  `monitor.py`, default off), 2 maps × 2 seeds, T10f `open_loop`. Matches the oracle → the
+  gain is from cutting, not detecting. Matches T0 → a better slip signal is the lever.
 - **Longer plans via a 2-turn pretraining corpus** (`transitions_left=2`). Plans are ~3–4
   actions at every horizon we have (levels 20–30: 3.96, `EVIDENCE.md` §12.0), because the
   corpus holds only straight lines and single turns. Test-time replanning can only pay once

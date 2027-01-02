@@ -1580,7 +1580,7 @@ decision: [`closed-loop-integration.md`](closed-loop-integration.md). §12.1 (T0
 baselines under noise) is owned by the T0 session and lives on `main`; this branch's §12.3
 open-loop row reproduces its test numbers.
 
-### 12.0 Where Phase 1 stands (2026-12-29) — read this first
+### 12.0 Where Phase 1 stands (updated 2027-01-02, T10 complete) — read this first
 
 **What Phase 1 tests.** The plan doc's §4.4, Option A: after each executed action, compare
 the actor's embedding of the current state, φ(sₜ) (`Actor.embed`), with a predicted
@@ -1605,7 +1605,7 @@ noise 0.25 unless stated. Open-loop test ASR: **0.576 / 0.632** (`room_v1`), **0
 | T7b | does any cheap signal detect a real slip? | **no embedding signal does**: AUC **0.48–0.58**, even exact coordinates. Only the grid-specific "revisited a cell" signal is above chance (0.64–0.68) | §12.2b |
 | T8 | does the monitor fire with the plan doc's guards (warm-up 2, debounce 2)? | barely (0.21/episode vs ~9 slips): ~3.3-action plans leave no window. Warm-up 0 / debounce 1 is the only usable setting | `PHASE1_TASKS.md` T8 |
 | T9 | does replanning at **test time** help a policy trained open loop? | **no**. Monitor: ASR Δ **+0.004** (noise), false alarms at chance. Replan after every action: ASR **−0.05** on all 4. **Perfect slip detector (oracle, diagnostic): +0.008** — so no detector can help at test time here. Plan length unchanged | §12.3 |
-| T10 | does **training** with replanning change the policy? | **partial** — oracle `room_v1` (2 seeds): the trained policy is better **even with the monitor off**: ASR **0.694 vs T0's 0.604**, fewer plan generations (SGF 10.9 vs 11.6), PER up — suggestive (2 seeds, at the noise floor). **Plan length unchanged** (prediction not supported so far). Embedding and `obstacles_25p` pending | §12.4 |
+| T10 | does **training** with replanning change the policy? | **with a perfect detector yes, with Option A no.** Oracle-trained, tested with the monitor **off**: ASR **0.694 vs T0 0.604** (`room_v1`), **0.678 vs 0.578** (`obstacles_25p`); all 4 seeds above both T0 seeds of their map, SGF lower and PER higher on all 4. Option A-trained: **0.623 vs 0.604, 0.522 vs 0.578**, no gain. Replanning at test adds nothing to any trained policy (±0.03). **Plan length barely moves** (oracle +0.02 / +0.11): prediction not supported | §12.4 |
 
 **The thesis-level reading so far.** On these maps and plan lengths, replanning added at test
 time cannot pay: plans are ~3 actions, so a cut saves at most 1–2 stale actions, and the
@@ -1613,11 +1613,14 @@ existing cycle stop already reacts to the worst cases. Separately, Option A's si
 detect slips: the bottleneck is the predicted target ĝ and the end-state rule, not the
 embedding (even exact coordinates fail with this rule). What remains open is whether an
 agent *trained* with replanning available learns a different policy — e.g. **longer plans**,
-the T10 prediction recorded before any T9/T10 number (`PHASE1_TASKS.md` T10). T10 tests it
-with a perfect detector (upper bound) and with Option A. **First answer (oracle, `room_v1`,
-2 seeds): yes, a better policy — it succeeds more often even with the monitor switched off
-at test — but not through longer plans.** Still to confirm on `obstacles_25p` and with
-Option A.
+the T10 prediction recorded before any T9/T10 number (`PHASE1_TASKS.md` T10). T10 tested it
+with a perfect detector (upper bound) and with Option A. **Answer (2 maps × 2 seeds per
+monitor): training with a perfect slip detector gives a better policy — it succeeds more
+often (+0.09 / +0.10) with fewer plan generations, even with the monitor switched off at
+test — but not through longer plans. Training with Option A's signal gives nothing**, which
+fits its signal not detecting slips (false alarms at chance, in training too). So within
+Phase 1, slip detection is the bottleneck, with one confound still open: Option A also cuts
+~3× less often than the oracle (random-cut control, §12.4).
 
 **Engineering state.** Every new behaviour is behind a default-off flag. Flag-off runs are
 **bit-identical** to `main` for all Phase 1 code, T10 included (three checks: 421, 422 and
@@ -1626,7 +1629,12 @@ T4 9/9, T5 9/9, T6 12/12, T10a/b buffer 7/7, T10d online head 7/7).
 
 **Open questions / caveats**
 - T9's oracle and T10's oracle runs are deliberate, approved diagnostic uses; the oracle is
-  never a baseline.
+  never a baseline. The oracle reads the simulator's slip flag (privileged information); the
+  policy it trains needs no monitor at test.
+- **Open confound in T10:** the oracle cuts ~4 times per finished episode and only after
+  slips; Option A cuts ~1.1–1.4 times, ¾ of them without a slip. "Correct cuts" vs
+  "frequent cuts" is not yet separated: a random-cut control at the oracle's rate would
+  (§12.4, not run).
 - No noisy test number in this repo repeats exactly (eval envs reset unseeded); "reproduces"
   means within noise. ASR SE ≈ 0.016 per arm at 1,000 pairs.
 - **Longer paths don't give longer plans.** At levels 20–30 (the paper's range, paths 2–3×
@@ -1904,7 +1912,7 @@ detector.
   available may choose differently, e.g. longer plans (the T10 prediction). That's a
   training-time question, not an eval-time one.
 
-### 12.4 T10 — training with the monitor on (running, 2026-12-29)
+### 12.4 T10 — training with the monitor on (complete, 2027-01-02)
 
 **Question.** T9 showed no detector helps a policy *trained* open loop. Does a policy trained
 **with** replanning available behave differently — in particular, does it choose **longer
@@ -1940,9 +1948,9 @@ random-cut control would be needed).
 **Timing.** The GPU cap is currently 2 jobs per user (set by the cluster admin; it was 5 until
 2026-12-20). Runs take ~7.5 h each (like T0). Order: oracle `room_v1`
 (`avid-sun-157`, `spring-elevator-158`; done ~18:00 2026-12-29), then embedding `room_v1`
-(~02:00 2026-12-30), then oracle and embedding `obstacles_25p`. **At the 2026-12-30 meeting
-the full `room_v1` comparison (oracle and embedding, both seeds) is expected; `obstacles_25p`
-will still be running.**
+(~02:00 2026-12-30), then oracle and embedding `obstacles_25p`. *(Actual: embedding runs took
+~16.5 h each, not 7.5 h — see below; all 8 runs and their evaluations finished by
+2026-12-31. At the 2026-12-30 meeting only the oracle `room_v1` pair was complete.)*
 
 **Results so far (2026-12-29 evening): oracle, `room_v1`, both seeds.**
 `avid-sun-157` (26194771, 7.02 h, best val step 755k) and `spring-elevator-158` (26194772,
@@ -1981,4 +1989,74 @@ test, 1,000 pairs, noise 0.25, oracle on (stochastic pass).
   needed at test time. Same caveat as above: 2 seeds, +0.09 is at the noise floor; the
   `obstacles_25p` pair and the embedding runs are the test.
 
-*Pending: embedding `room_v1` (~02:00 2026-12-30), then both `obstacles_25p` pairs.*
+**Full results: all 8 runs (2027-01-02).**
+
+| map | monitor | run (job) | hours | best val step |
+|---|---|---|---|---|
+| `room_v1` | oracle | `avid-sun-157` (26194771) / `spring-elevator-158` (26194772) | 7.02 / 6.92 | 755k / 420k |
+| `room_v1` | embedding_a | `different-sea-159` (26194775) / `amber-terrain-160` (26194776) | 16.69 / 16.26 | 480k / 390k |
+| `obstacles_25p` | oracle | `wobbly-waterfall-163` (26194773) / `cerulean-wind-164` (26194774) | 6.86 / 6.87 | 805k / 725k |
+| `obstacles_25p` | embedding_a | `flowing-plasma-161` (26194777) / `autumn-monkey-162` (26194778) | 16.56 / 16.99 | 400k / 350k |
+
+0 tracebacks in all r2 and r3 logs (one transient wandb 503 retry in 26194776). None cut
+short (best val step ≤ 81% of the 1M budget). Embedding runs take ~2.4× as long: Python
+loops in the online target head (speed only; vectorising them is a pending fix). T10f
+evaluations: 26222055/57 (oracle `room_v1`), 26221959/60 (oracle `obstacles_25p`),
+26221961/62 (embedding `room_v1`), 26221963/65 (embedding `obstacles_25p`). All numbers:
+1,000 test pairs, noise 0.25, stochastic pass; seeds #1 / #2 in the order of the run table.
+
+**Table A — did training change the policy? Monitor OFF at test** (T10f `open_loop`),
+against T0's open loop (§12.3). Mean ASR in brackets.
+
+| map | policy | ASR | SGF | PER | plan length |
+|---|---|---|---|---|---|
+| `room_v1` | T0 (trained open loop) | 0.576 / 0.632 (0.604) | 11.93 / 11.33 | .316 / .349 | 3.29 / 3.33 |
+| | trained with oracle | **0.726 / 0.662 (0.694)** | **10.92 / 10.87** | **.355 / .358** | 3.36 / 3.31 |
+| | trained with embedding_a | 0.669 / 0.576 (0.623) | 12.54 / 11.98 | .329 / .318 | 3.09 / 3.32 |
+| `obstacles_25p` | T0 (trained open loop) | 0.555 / 0.600 (0.578) | 11.85 / 11.41 | .327 / .354 | 3.18 / 3.15 |
+| | trained with oracle | **0.702 / 0.653 (0.678)** | **10.82 / 10.13** | **.357 / .376** | 3.28 / 3.27 |
+| | trained with embedding_a | 0.500 / 0.543 (0.522) | 11.86 / 11.25 | .338 / .349 | 3.12 / 3.16 |
+
+**Table B — does replanning at test help the trained policy?** ASR per arm; replans /
+false alarms per finished episode for the policy's own monitor. "Own test" = the r2 run's
+final test (best actor; for embedding runs, with the online head as training left it).
+
+| map | policy | monitor off | own monitor at test | oracle at test (diagnostic) | replans / FA per fin. ep |
+|---|---|---|---|---|---|
+| `room_v1` | oracle-trained | 0.726 / 0.662 | 0.730 / 0.666 (own test) | = own monitor | 4.24 / 0 · 4.18 / 0 |
+| | embedding-trained | 0.669 / 0.576 | refit 0.646 / 0.559; own test 0.640 / 0.565 | 0.638 / 0.542 | refit 1.22 / 0.89 · 1.07 / 0.81 |
+| `obstacles_25p` | oracle-trained | 0.702 / 0.653 | 0.699 / 0.639 (own test) | = own monitor | 3.97 / 0 · 4.13 / 0 |
+| | embedding-trained | 0.500 / 0.543 | refit 0.505 / 0.553; own test 0.483 / 0.545 | 0.504 / 0.571 | refit 1.35 / 1.00 · 1.32 / 0.94 |
+
+**Reading.**
+- **The oracle-training gain replicates on the second map.** Monitor off, ASR +0.09
+  (`room_v1`) and +0.10 (`obstacles_25p`) over T0. Each mean difference is about the size of
+  the 0.094 between-seed floor, but the sign holds for 4 of 4 seeds (every oracle-trained
+  seed beats both T0 seeds of its map) and for 2 of 2 maps, and the stable axes agree: SGF is
+  lower on all 4 (10.1–10.9 against 11.3–11.9), PER higher on all 4. **Replicated across maps;
+  still 2 seeds per cell.**
+- **Training with Option A gives nothing.** ASR +0.019 on `room_v1` (noise) and −0.056 on
+  `obstacles_25p` (both seeds below both T0 seeds, but within the floor: not established as
+  harm). SGF and PER no better than T0.
+- **Replanning at test time adds nothing to any trained policy.** Every arm is within ±0.03
+  of its own monitor-off number, including the oracle on embedding-trained policies (−0.03,
+  +0.02). Same as T9 on the open-loop policies.
+- **Option A's signal doesn't detect slips in T10 either.** False-alarm share 0.72–0.77 of
+  all cuts (refit and online heads alike), at the chance level measured in T9. On
+  `amber-terrain-160` the final online head fires much less at test (0.21 replans per
+  finished episode) than the refitted head (1.07), with the same ASR.
+- **Plan length: prediction not supported.** Oracle-trained +0.02 (`room_v1`) and +0.11
+  (`obstacles_25p`); embedding-trained −0.10 and −0.03. The +0.11 is larger than the seed
+  spread (0.013–0.026) but on one map only, and tiny next to the 6.7 actions the decoder can
+  emit. The better policy is better without choosing longer plans.
+- **Against the three cases above: "oracle helps, embedding doesn't" → slip detection is the
+  bottleneck**, with one confound. Option A also cuts ~3× less often (1.1–1.4 against ~4 per
+  finished episode), and ¾ of its cuts are on plans with no slip. So these runs can't yet tell
+  whether the oracle's gain comes from cutting *at the right moment* or from cutting *often*.
+  **Next control (not run): random cuts at the oracle's rate** (cut after each action with
+  probability ≈ 0.18, the slip rate; needs a small `random_p` signal in `monitor.py`; 2 maps ×
+  2 seeds, ~7 h each). Random matches the oracle → the gain is from cutting, and detection
+  doesn't matter. Random matches T0 / Option A → the information matters, and a better slip
+  signal (Option B, or the `revisits` signal, AUC 0.64–0.68) is the way forward.
+- Side note: embedding runs reach their best validation earlier (350–480k) than oracle runs
+  (420–805k).

@@ -824,3 +824,14 @@ Deterministic / stochastic pass:
   1.1–2.5 (24465045/284, 25018624, 25584076/77); all `room_v1`, noise 0. Plans barely grow
   with path length, so a levels-20–30 T9 isn't worth the GPU time. Proposed instead: a
   2-turn pretraining corpus (`transitions_left=2`) to get longer plans. → `EVIDENCE.md` §12.0.
+- **T10 complete (all 8 runs + T10f, pasted 2027-01-02).** 0 tracebacks; none cut short.
+  Embedding runs 16.3–17.0 h (online-head loops), oracle 6.9–7.0 h.
+  - Monitor off at test: oracle-trained ASR 0.726 / 0.662 (`room_v1`, T0 0.576 / 0.632) and
+    0.702 / 0.653 (`obstacles_25p`, T0 0.555 / 0.600); SGF lower on all 4. Embedding-trained
+    0.669 / 0.576 and 0.500 / 0.543: no gain.
+  - Replanning at test (own monitor, refit head, oracle diagnostic): within ±0.03 everywhere.
+  - Option A false-alarm share 0.72–0.77 (chance). Plan length: oracle +0.02 / +0.11,
+    embedding −0.10 / −0.03.
+  - **Decision: read as "slip detection is the bottleneck", confound stated** (Option A cuts
+    ~3× less often). Proposed next: random-cut control at p ≈ 0.18 (`PHASE1_TASKS.md`
+    "Later"). Not run. → `EVIDENCE.md` §12.0, §12.4.
